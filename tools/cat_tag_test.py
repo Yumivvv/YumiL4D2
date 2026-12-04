@@ -154,6 +154,44 @@ def main() -> int:
             mgr.setCatTag(mgr.catTags[0]["items"][0]["tag"])
             mgr.setCategory("weapon")
             check("换成武器后二级标签清空", mgr.catTag == "", mgr.catTag)
+
+        # ---------------------------------- 6b. 三大类必须配得上具体名字
+        print("=== 6b. 归进三大类的，必须说得出具体名字 ===")
+        # 这条是收工前体检发现的真问题：工坊 tag 写着 Melee/Items，
+        # 于是被判成「武器」，但 VPK 里根本读不出是哪把 ——
+        # 点进「所有武器」能看到它，却一个名字都没有。
+        bad = [m for m in (mgr._all_local or [])
+               if m.get("category") in ("survivor", "weapon", "item")
+               and not (m.get("catTags") or [])]
+        check("没有「进了三大类却没有名字」的条目",
+              not bad,
+              f"{len(bad)} 个，例：{[str(m.get('name'))[:20] for m in bad[:3]]}")
+
+        # ------------------------- 6c. 手动改分类：标签不能被清空
+        print("=== 6c. 手动改分类后，标签不会凭空消失 ===")
+        # 曾经的 bug：把一条「只有武器实体」的 MOD 手动改成「人物」时，
+        # entity_tags('survivor', …) 算出空列表 → 覆盖成 [] →
+        # 它成了「归在人物里、却没有任何名字」的孤儿。
+        sample = next((m for m in (mgr._all_local or [])
+                       if (m.get("catTags") or [])
+                       and m.get("category") in ("survivor", "weapon", "item")),
+                      None)
+        if sample is not None:
+            old_tags = list(sample.get("catTags") or [])
+            # 故意改到一个「算不出名字」的大类：拿武器样本改人物
+            target = "survivor" if sample.get("category") == "weapon" else "weapon"
+            mgr.setModCategory(sample["path"], target)
+            now = mgr._find_mod(sample["path"])
+            check(f"改成「{target}」后标签还在", bool(now.get("catTags")),
+                  f"{old_tags} -> {now.get('catTags')}")
+            exact = now.get("category")
+            mgr.clearModCategory(sample["path"])
+            back2 = mgr._find_mod(sample["path"])
+            check("恢复后分类回到自动值",
+                  back2.get("category") == sample.get("categoryAuto"),
+                  f"{exact} -> {back2.get('category')}")
+        else:
+            print("  [skip] 没有可测样本")
     else:
         print("  [skip] 这台机器没有 L4D2 addons 目录")
 

@@ -229,6 +229,15 @@ def main() -> int:
 
         # ---------------------------------------------------- 6. 筛选联动
         print("=== 6. 按分类筛着的时候改分类，列表要跟着重筛 ===")
+        #
+        # ★ 这批测试 MOD 是**纯字典桩**（没有 VPK，实体识别读不出具体名字），
+        #   而新规则要求「三大类必须配得上具体名字」，所以它们不会自动落
+        #   weapon/survivor/item。这里先手动指定一条为武器 ——
+        #   正是「用户确认过」的真实场景，然后验证筛选联动。
+        cand = next((m for m in mgr._all_workshop
+                     if m.get("category") not in ("map",)), None)
+        if cand is not None:
+            mgr.setModCategory(cand["path"], "weapon")
         mgr.setCategory("weapon")
         before = mgr.totalCount
         # 把一条武器改成地图 → 它应该从「武器」这个分类里消失

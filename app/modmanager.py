@@ -825,13 +825,41 @@ class ModManager(QObject):
             #   自己定的命名空间**，比作者的标题可靠得多。所以：只要实体识别
             #   给出了结论，就用它覆盖文本猜测。
             entity_cat = str((vpk or {}).get("entityCat") or "")
-            if entity_cat and entity_cat != "other":
+
+            # ★★ 关键：`hasCharacter` / `hasWeapon` 是**目录级**的宽泛标志
+            #   （只要出现 `models/weapons/` 就算武器），它并不等于「认出了
+            #   具体是哪个武器」。实测 101 个 MOD 里有 9 个因此被判成「武器」
+            #   却一个名字都说不出来 —— 用户点进「所有武器」看得一脸问号。
+            #
+            #   现在的规则：
+            #     · 实体识别**说出了具体名字** → 用它（最可信）
+            #     · 说不出名字 → 保持文本猜测的结果，别硬塞进三大类
+            #       （宁可落「未分类」，也不要给个点进去是空的分类）
+            entities = (vpk or {}).get("entities") or {}
+            has_specific = bool(entities.get("survivors")
+                                or entities.get("infected")
+                                or entities.get("weapons")
+                                or entities.get("common"))
+            if entity_cat and entity_cat != "other" and has_specific:
                 category = entity_cat
             elif not category or category == "other":
-                if (vpk or {}).get("hasCharacter"):
-                    category = "survivor"
-                elif (vpk or {}).get("hasWeapon"):
-                    category = "weapon"
+                # 兜底：认不出具体名字时，只保留「确实是地图」这种硬结论
+                # （hasBsp 上面已经处理过了）。hasWeapon/hasCharacter 不再参与，
+                # 因为它们会把「有空壳目录」的 MOD 误塞进三大类。
+                pass
+
+            # ★★ 同理：**没有具体名字就不许进三大类**。
+            #
+            #   这条专门收拾另一种情况：工坊 tag 写着 `Melee` / `Items`，
+            #   `category_from_tags()` 于是判成「武器」；但 VPK 里根本读不出
+            #   是哪把武器（纯贴图包 / 空壳 / 只有脚本）。
+            #   结果就是点进「所有武器」能看到它，却说不出它是什么 ——
+            #   实测 101 个 MOD 里正好 9 个。
+            #
+            #   三大类（人物/武器/物品）**必须**配得上具体名字，
+            #   否则一律落「未分类」，由用户手动指定。
+            if category in ("survivor", "weapon", "item") and not has_specific:
+                category = "other"
 
         # ★ 用户手动指定过分类的，**以用户为准**（覆盖上面所有自动推断）。
         #   自动分类一定会出错：工坊 tag 是作者自己勾的，「Zombie Slayer Rifle」
@@ -1853,8 +1881,13 @@ class ModManager(QObject):
             categoryShort  卡片上用的短名（「武器」）
             catTags        二级标签（具体实体名，Coach / AK-47 / 医疗包）
 
-        ★ catTags 要在这里重算：用户把一条 MOD 从「武器」手动改成「人物」后，
+        ★ catTags 要重算：用户把一条 MOD 从「武器」手动改成「人物」后，
           它的二级标签必须跟着换成人物名，否则点「Coach」筛不出它。
+
+        ★★ 但重算结果可能为空 —— 比如这条 MOD 的 VPK 里只有武器实体，
+           用户却手动把它归成了「人物」。这时候**保留原来的标签**，
+           不要清空：清空的话它就成了「归在人物里、却没有任何名字」的孤儿，
+           点进「所有人物」看不到它也没法按名字找（实测踩到过）。
         """
         mod["category"] = key
         mod["categoryLabel"] = self._category_label(key)
@@ -1862,7 +1895,12 @@ class ModManager(QObject):
             key, self._category_label(key))
         entities = (mod.get("entities") or {})
         if entities:
-            mod["catTags"] = M.entity_tags(key, entities)
+            new_tags = M.entity_tags(key, entities)
+            if new_tags:
+                mod["catTags"] = new_tags
+            # 算不出新标签 → 保留原样，别清空（见上面的 ★★）
+            else:
+                mod.setdefault("catTags", [])
         else:
             # 这条没跑过实体识别（老缓存）→ 保留原标签，至少不会凭空消失
             mod.setdefault("catTags", [])
