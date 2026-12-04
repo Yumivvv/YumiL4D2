@@ -77,8 +77,10 @@ from .util import Log
 log = Log("vpk.log")
 
 VPK_MAGIC = 0x55AA1234
-# archiveIndex 等于这个值表示数据在本体，否则在 _00N 分卷里
-DIR_ENTRY_TERM = 0x7FFF
+# archiveIndex 等于这个值表示数据在**本体**，否则在 _00N 分卷里
+DIR_ENTRY_TERM = 0xFFFF
+# 每个目录树条目末尾的终结符（和上面的 archiveIndex 不是一回事）
+ENTRY_TERM = 0xFFFF
 # 一个 VPK 里可能有一堆文件，读目录树时给个上限防跑飞
 MAX_TREE_BYTES = 64 * 1024 * 1024
 MAX_FILES = 200000
@@ -202,9 +204,27 @@ def read_tree(f: BinaryIO, header: dict) -> list[dict]:
                     raise VpkError("目录树条目被截断")
                 crc, preload, arch, off, ln = struct.unpack("<IHHII", raw[:16])
                 term = struct.unpack("<H", raw[16:18])[0]
-                if term != DIR_ENTRY_TERM:
+                if term != ENTRY_TERM:
                     # 格式不符，但通常能继续读；不抛错，避免整个文件判失败
                     pass
+                # ★★ 必须跳过 PreloadBytes 字节的**预载数据**。
+                #
+                #   条目结构是：
+                #       uint32 crc | uint16 preloadBytes | uint16 archiveIndex
+                #       uint32 entryOffset | uint32 entryLength | uint16 terminator
+                #       [preloadBytes 字节的预载数据]      ← 紧跟在条目后面
+                #
+                #   以前这里没跳，只要某个条目 preloadBytes > 0，后面就全错位，
+                #   表现为「目录树里的字符串异常过长」。游戏本体的 pak01_dir.vpk
+                #   里几乎每个条目都有预载数据，所以**整个文件一条都读不出来**
+                #   （实测 97 个 MOD 的 vpk 恰好 preload 都是 0，一直没暴露）。
+                #
+                #   预载数据的内容是文件开头的几个字节，对小文件来说它就是全部内容；
+                #   我们只在 read_file_bytes 里按需读，这里跳过即可。
+                if preload:
+                    skipped = f.read(preload)
+                    if len(skipped) < preload:
+                        raise VpkError("目录树的预载数据被截断")
                 guard += 1
                 if guard > MAX_FILES:
                     raise VpkError("目录树条目过多，可能解析错位")
@@ -523,7 +543,13 @@ CHARACTER_KEYWORDS = (
 
 
 def detect_character(title: str, file_list: list[str], limit: int = 3) -> list[str]:
-    """从标题 + VPK 内部路径推断是哪个角色。返回去重后的中文/英文名列表。"""
+    """从标题 + VPK 内部路径推断是哪个角色。返回去重后的中文/英文名列表。
+
+    ★ 这是**旧的窄实现**，只认 models/survivors、models/infected、sound/ 这几个
+      目录，实测 97 个真实 MOD 里只能认出 9 个人物。
+      完整的实体识别见 `app/entity_detect.py`（能认出 23 个人物 + 具体武器型号）。
+      这里保留是因为好几个调用点和测试还在用它，行为不许变。
+    """
     hits: list[str] = []
     seen: set[str] = set()
     text = (str(title or "") + " " + " ".join(
@@ -538,7 +564,10 @@ def detect_character(title: str, file_list: list[str], limit: int = 3) -> list[s
 
 
 def detect_weapon(title: str, file_list: list[str], limit: int = 3) -> list[str]:
-    """从标题 + VPK 内部路径推断替换了哪些武器。"""
+    """从标题 + VPK 内部路径推断替换了哪些武器（旧的窄实现）。
+
+    完整版见 `app/entity_detect.py`（能区分 56 种武器/道具的具体型号）。
+    """
     weapons = (
         ("ak47", "AK47"), ("m16", "M16"), ("desert_eagle", "沙鹰"),
         ("pistol", "手枪"), ("pumpshotgun", "泵动霰弹"), ("shotgun_chrome", "铬合金霰弹"),

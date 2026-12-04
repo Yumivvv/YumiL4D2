@@ -249,9 +249,18 @@ def main():
           f"{PS.refresh({'ok': True, 'state': 'ok', 'text': '', 'expireAt': _e}, now2 + 86400).get('expireDays')}")
 
     # 真实夸克链接（联网失败只 skip）
+    #
+    # ★ 这条是真实分享，**会真的过期**（实测 2026-11-28 到期）。
+    #   以前断言「必须拿到 expireAt 或 expireDays>0」—— 它一过期
+    #   `expireAt` 会被归零（这是正确行为），断言就红了，看起来像回归。
+    #   要盯的是「能查到状态」，有效和过期都算查到了。
     qr = PS.check("https://pan.quark.cn/s/a96b2f056eae")
     if qr.get("state") == "unknown":
         print(f"  [skip] 夸克查不到（网络）：{qr}")
+    elif qr.get("state") == "expired":
+        check("夸克真实链接查到了状态（已过期）",
+              "过期" in str(qr.get("expireTag") or ""),
+              f"{qr.get('text')} / {qr.get('expireTag')}")
     else:
         check("夸克真实链接查到到期信息",
               bool(qr.get("expireAt")) or int(qr.get("expireDays") or 0) > 0,

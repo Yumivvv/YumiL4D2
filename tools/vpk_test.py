@@ -77,12 +77,29 @@ def check(name: str, ok: bool, extra: str = "") -> None:
 # ---------------------------------------------------------------------------
 # 造一个最小合法的 VPK v1
 # ---------------------------------------------------------------------------
-def build_vpk(path: str, files: dict[str, bytes]) -> str:
+def build_vpk(path: str, files: dict[str, bytes],
+              preload_names: tuple[str, ...] = ()) -> str:
     """按 VPK v1 格式写一个文件。
 
     `files` 是 {"目录/文件名.扩展名": 内容}，例如
     {"addoninfo.txt": b'...', "materials/x.vmt": b'...'}
+
+    `preload_names` 里列出的文件会写成**带预载数据**的形式：
+    内容前 8 个字节塞进目录树、剩下的进数据区，`preloadBytes = 8`。
+    这是真实 VPK（尤其游戏本体的 pak01_dir.vpk）的常见形态，
+    用来验证解析器有没有跳过那 8 个字节。
     """
+    preload = {}
+    body = {}
+    for full, data in files.items():
+        if full in preload_names and len(data) > 8:
+            preload[full] = data[:8]
+            body[full] = data[8:]
+        else:
+            preload[full] = b""
+            body[full] = data
+    files = body
+
     # 1) 把文件按 (扩展名, 目录, 文件名) 分组，构造目录树字节
     groups: dict[str, dict[str, list[tuple[str, bytes]]]] = {}
     for full, data in files.items():
@@ -109,9 +126,17 @@ def build_vpk(path: str, files: dict[str, bytes]) -> str:
             tree += folder.encode() + b"\0"
             for stem, data in sorted(groups[ext][folder]):
                 start, ln = offsets[(ext, folder, stem)]
+                full = (folder.rstrip("/") + "/" + stem + "." + ext) if \
+                    folder.strip() not in ("", " ") else (stem + "." + ext)
+                pre = preload.get(full, b"")
                 tree += stem.encode() + b"\0"
-                tree += struct.pack("<IHHII", 0, 0, 0x7FFF, start, ln)
+                # crc(4) preloadBytes(2) archiveIndex(2) offset(4) length(4) term(2)
+                # ★ 数据在**本体**时 archiveIndex 是 0xFFFF（以前这里写成 0x7FFF，
+                #   而 0x7FFF 是别的字段的哨兵值 —— 两个常量混用了）。
+                tree += struct.pack("<IHHII", 0, len(pre), 0xFFFF, start, ln)
                 tree += struct.pack("<H", 0xFFFF)
+                # ★ 预载数据**紧跟在条目后面**，解析器必须跳过它
+                tree += pre
             tree += b"\0"          # 该目录结束
         tree += b"\0"              # 扩展名层结束
     tree += b"\0"                  # 整棵树结束
@@ -253,6 +278,33 @@ def main() -> int:
     rtr = V.read_vpk_meta(trunc)
     check("目录树被截断 → ok=False", rtr["ok"] is False, str(rtr.get("error"))[:40])
 
+    # ---------------------------------------------------- 5b. 预载数据（真坑）
+    print("=== 5b. PreloadBytes > 0 时必须跳过预载数据 ===")
+    # 真实 VPK 的条目后面紧跟 preloadBytes 字节的预载数据；
+    # 游戏本体 pak01_dir.vpk 几乎每条都有，不跳就整棵树错位。
+    p5 = build_vpk(os.path.join(tmp, "preload.vpk"), {
+        "addoninfo.txt": addoninfo.encode("utf-8"),
+        "materials/models/weapons/grenade.vmt": b"x" * 200,
+        "sound/weapons/grenade.wav": b"y" * 100,
+        "models/weapons/v_arms_coach_new.mdl": b"z" * 300,
+    }, preload_names=("addoninfo.txt",
+                      "materials/models/weapons/grenade.vmt",
+                      "sound/weapons/grenade.wav"))
+    r5 = V.read_vpk_meta(p5)
+    check("带预载数据也能解析", r5["ok"] is True, str(r5.get("error"))[:50])
+    check("文件数对", r5["fileCount"] == 4, str(r5.get("fileCount")))
+    check("标题没被预载数据带歪",
+          r5["info"]["title"] == "【测试】飞鸟凑榴弹发射器", r5["info"]["title"])
+    # 根目录在 VPK 里用空格占位，拼出来会带一个前导空格 —— 这是格式本身的行为，
+    # 不是 bug（真实 VPK 也这样）。所以断言只看「去掉前导空格 / 斜杠后的路径集合」。
+    got = sorted(x.lstrip(" /") for x in r5["fileList"])
+    check("路径全对", got == sorted([
+        "addoninfo.txt",
+        "materials/models/weapons/grenade.vmt",
+        "models/weapons/v_arms_coach_new.mdl",
+        "sound/weapons/grenade.wav",
+    ]), str(got))
+
     # ---------------------------------------------------------------- 6. 真实文件
     print("=== 6. 真实 addons 目录抽样（只读）===")
     real = r"E:\SteamLibrary\steamapps\common\Left 4 Dead 2\left4dead2\addons"
@@ -276,6 +328,19 @@ def main() -> int:
             print("      [skip] 目录里没有 vpk")
     else:
         print("      [skip] 没找到真实游戏目录")
+
+    # ------------------------------------- 6b. 游戏本体的 dir.vpk（全带预载）
+    print("=== 6b. 游戏本体 pak01_dir.vpk（22000+ 条）===")
+    dirvpk = os.path.join(os.path.dirname(real), "pak01_dir.vpk")
+    if os.path.isfile(dirvpk):
+        rd = V.read_vpk_meta(dirvpk)
+        check("能解析", rd["ok"] is True, str(rd.get("error"))[:60])
+        check("条目数上万", int(rd.get("fileCount") or 0) > 10000,
+              str(rd.get("fileCount")))
+        check("有真实模型路径", any("models/" in x for x in
+                                (rd.get("fileList") or [])[:50]))
+    else:
+        print("      [skip] 没找到 pak01_dir.vpk")
 
     shutil.rmtree(tmp, ignore_errors=True)
 

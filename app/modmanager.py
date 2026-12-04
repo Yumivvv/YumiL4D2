@@ -47,6 +47,7 @@ from PySide6.QtCore import (
 
 from . import mods as M
 from . import addonlist as AL
+from . import entity_detect as ED
 from . import vpk_reader as VD
 from . import workshop_dl as WD
 from . import workshop_dns as WDNS
@@ -793,11 +794,28 @@ class ModManager(QObject):
         vpk_weapons = list((vpk or {}).get("weapons") or [])
         if (vpk or {}).get("hasBsp"):
             category = "map"
-        elif not category or category == "other":
-            if (vpk or {}).get("hasCharacter"):
-                category = "survivor"
-            elif (vpk or {}).get("hasWeapon"):
-                category = "weapon"
+        else:
+            # ★★ 实体级识别优先于一切文本猜测。
+            #
+            #   为什么：`guess_category` 是关键词投票，遇到真实标题就乱。
+            #   实测例子：
+            #     「【紫罗兰永恒花园&求生之路2】薇尔莉特主题 替换sg552」
+            #         → 含「永恒花园」不含武器词，被判成 other（其实替换的是 SG552）
+            #     「小死神-泳装 路易斯」→ 关键词里「路易斯」是 louis 的中文，能中
+            #     「特效 b6.1-Spitter-本体 魅心迷雾2 v1」
+            #         → 路径里没有 models/，只能靠文本认出 Spitter
+            #
+            #   而 VPK 里的 `models/weapons/w_rifle_sg552.mdl` 这种路径是**引擎
+            #   自己定的命名空间**，比作者的标题可靠得多。所以：只要实体识别
+            #   给出了结论，就用它覆盖文本猜测。
+            entity_cat = str((vpk or {}).get("entityCat") or "")
+            if entity_cat and entity_cat != "other":
+                category = entity_cat
+            elif not category or category == "other":
+                if (vpk or {}).get("hasCharacter"):
+                    category = "survivor"
+                elif (vpk or {}).get("hasWeapon"):
+                    category = "weapon"
 
         # ★ 用户手动指定过分类的，**以用户为准**（覆盖上面所有自动推断）。
         #   自动分类一定会出错：工坊 tag 是作者自己勾的，「Zombie Slayer Rifle」
@@ -1084,8 +1102,30 @@ class ModManager(QObject):
         # 内容识别：标题 + 内部路径 → 角色 / 武器标签
         info = entry["info"]
         flist = res.get("fileList") or []
-        entry["characters"] = VD.detect_character(info.get("title") or "", flist)
-        entry["weapons"] = VD.detect_weapon(info.get("title") or "", flist)
+
+        # ★ 用 entity_detect 做「实体级」识别：不只给 label，还给
+        #   「替换的是哪个具体模型」（Charger / M41 / 消防斧 / 医疗包）。
+        #   旧的两个 detect_* 只覆盖很窄的目录（models/survivors、models/infected），
+        #   实测 97 个 MOD 里只能认出 9 个人物；新逻辑能认出 23 个，
+        #   并且能区分「特感 / 幸存者 / 武器 / 物品 / 场景道具」。
+        hit = ED.detect_models(flist)
+        if not (hit["survivors"] or hit["infected"] or hit["weapons"] or hit["common"]):
+            # VPK 里没有模型线索（纯脚本/粒子/贴图）→ 退回标题文本
+            text_hit = ED.detect_from_text(info.get("title") or "",
+                                           os.path.basename(p))
+            for k in ("survivors", "infected", "weapons", "common"):
+                hit[k] = text_hit[k]
+        entry["entities"] = hit
+        entry["characters"] = [x["label"] for x in hit["survivors"]]
+        entry["weapons"] = [x["name"] for x in hit["weapons"]]
+        entry["entityCat"], entry["entityDesc"] = ED.classify(hit)
+
+        # 老的 detect_* 保留给别处（如详情面板的窄标签），
+        # 但**只在实体识别没结果时**才用它兜底，避免两套结论打架。
+        if not entry["characters"]:
+            entry["characters"] = VD.detect_character(info.get("title") or "", flist)
+        if not entry["weapons"]:
+            entry["weapons"] = VD.detect_weapon(info.get("title") or "", flist)
 
         cache[key] = entry
         return entry

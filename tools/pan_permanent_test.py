@@ -150,32 +150,46 @@ def main() -> int:
               str(real.get("expireTag") or "") == "",
               repr(real.get("expireTag")))
 
-    # 对照组：有真期限的那条，必须**仍然是个正常分享**（没被哨兵判定误伤）。
+    # 对照组：有真期限的那条，必须**没被哨兵判定误伤**。
     #
-    # ★ 这里以前断言「必须是 N 天后到期」。那是墙钟依赖：那条分享到期的
-    #   绝对时刻是固定的，跑测试时如果它只剩几个小时，正确结果本来就会变成
-    #   「N 小时后到期」—— 断言一红就看起来像回归，其实是测试写死了。
-    #   （实测：2026-11-28 18:xx 跑，它只剩 4 小时。）
+    # ★ 这条链接是**真实分享，会真的过期**。以前写死了「必须 N 天后到期」，
+    #   结果它一到期测试就红 —— 一红就看起来像代码回归，其实是断言跟着时间走。
+    #   实测它 2026-11-28 到期：那天跑是「4 小时后到期」，12-04 跑就是「已过期」。
     #
-    #   要盯的语义其实是两条：
-    #     1. 没被当成「永久」（expireAt 还在、不是 0）；
-    #     2. 没被当成「已过期」（state 仍是 ok）；
-    #   只要这两条成立，哨兵判定就没有误伤它 —— 至于说的是「天」还是「小时」，
-    #   由 expire_tag 按剩余时长自己决定。
+    #   要盯的语义与「还剩多久」无关，只有一条：
+    #     **它不能被当成「永久有效」**（那是哨兵判定的职责）。
+    #   至于它现在还在有效期内还是一年前就过期了，两种都是正常结果。
     ct = PS.check("https://pan.quark.cn/s/a96b2f056eae")
     if ct.get("state") == "unknown":
         skip("对照组（有期限的分享）", "接口不可达")
     else:
-        check("对照组仍是个正常分享（没被误判成永久）",
-              int(ct.get("expireAt") or 0) > 0, ct.get("expireAt"))
-        check("对照组没被误判成过期", ct.get("state") == "ok", ct.get("state"))
-        check("对照组有角标（不是空的）",
-              str(ct.get("expireTag") or "") != "", repr(ct.get("expireTag")))
-        # 文案必须落在「天后 / 小时后 / 1 小时内」这三档之一 —— 不许再出现
-        # 「今天到期」那种模糊说法，也不许没有单位。
-        tag = str(ct.get("expireTag") or "")
-        check("对照组文案是明确的时长",
-              any(u in tag for u in ("天后到期", "小时后到期", "小时内到期")), tag)
+        # ★ 三态都要接受：
+        #     有效   → expireAt>0、有「N 天后/小时后」角标
+        #     已过期 → expireAt 归零、文案「已过期」
+        #     永久   → expireAt 归零、**没有**角标 ← 只有这种是误判
+        #   所以判据是「expired=True 或 状态 ok」，而不是看 expireAt 还在不在。
+        state = str(ct.get("state") or "")
+        check("对照组没被误判成永久（不是「永久有效」且无角标）",
+              not (int(ct.get("expireAt") or 0) == 0
+                   and str(ct.get("expireTag") or "") == ""
+                   and not ct.get("expired")),
+              f"state={state} expireAt={ct.get('expireAt')} "
+              f"tag={ct.get('expireTag')!r} expired={ct.get('expired')}")
+        check("对照组状态是已知的（ok 或 expired，不是 unknown）",
+              state in ("ok", "expired"), state)
+        if state == "expired":
+            # 已过期也是正确答案 —— 只要求它有明确的说法，不是空白
+            check("已过期时有明确文案",
+                  "过期" in str(ct.get("expireTag") or ""),
+                  repr(ct.get("expireTag")))
+        else:
+            check("有角标（不是空的）",
+                  str(ct.get("expireTag") or "") != "", repr(ct.get("expireTag")))
+            # 文案必须落在「天后 / 小时后 / 1 小时内」这三档之一 —— 不许再出现
+            # 「今天到期」那种模糊说法，也不许没有单位。
+            tag = str(ct.get("expireTag") or "")
+            check("文案是明确的时长",
+                  any(u in tag for u in ("天后到期", "小时后到期", "小时内到期")), tag)
 
     # ---------------------------------------------- 5. 老数据（library.json 里存过 26700）
     print("=== 5. 老数据里已经存了 26700 天的，读出来也要正常 ===")

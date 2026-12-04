@@ -56,6 +56,7 @@ DEFAULT_SUITE = [
     "consistency_test",
     "pan_permanent_test",
     "vpk_test",
+    "entity_detect_test",
     "addonlist_test",
     "filter_ui_test",
     "mod_category_test",
