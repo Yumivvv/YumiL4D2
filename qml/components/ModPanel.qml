@@ -40,6 +40,9 @@ Item {
     // 撞上「mgr 还是 null」而刷一屏 TypeError。
     readonly property var qStatus: mgr ? mgr.statusCounts : ({})
     readonly property var qCats: mgr ? mgr.categoryCounts : []
+    // 二级标签：当前大类下真实出现过的**具体名字**（Coach / AK-47 / 医疗包）
+    readonly property var qCatTags: mgr ? mgr.catTags : []
+    readonly property string qCatTag: mgr ? mgr.catTag : ""
     readonly property int qStatusFilter: mgr ? mgr.statusFilter : 0
     readonly property string qCategory: mgr ? mgr.categoryFilter : ""
     // 当前选中分类的**显示名**（空分类的空状态提示要用它）。
@@ -841,6 +844,7 @@ Item {
             anchors.top: parent.top
             anchors.topMargin: 10
             anchors.bottom: sideFoot.top
+            // 侧栏不再放二级标签（它挪到了卡片区上方），这里不需要额外留白
             anchors.bottomMargin: 8
             anchors.leftMargin: 6
             anchors.rightMargin: 6
@@ -1020,19 +1024,87 @@ Item {
 
             Repeater {
                 model: page.qCats
-                delegate: Rectangle {
-                    id: catRow
+                delegate: Item {
+                    id: catRowWrap
                     required property var modelData
                     width: sideCol.width
-                    height: 28
-                    radius: Theme.radiusXS
-                    property bool on: page.qCategory === modelData.key
-                    // ★ 只有**自建**分类能改名 / 删除（内置分类有固定含义，
-                    //   后端也会拒绝，见 `M.CATEGORY_LABELS`）。
-                    //   内置分类的 key 都是 `weapon` / `map` 这类词，
-                    //   自建的一律 `u_` 开头。
-                    readonly property bool custom: String(modelData.key || "")
-                                                    .indexOf("u_") === 0
+                    // 切换分组时：上方多留 10px 间隔 + 一条分隔线（8px 高）
+                    // 第一项上方不画标题（「分类」那一行已经说明了），只画组间分隔
+                    // ---- 分组分隔：不靠 index，靠「前面出现过哪些组」判断 ----
+                    //
+                    // ★ 为什么不用 Repeater 的 `index`：
+                    //   它在 `property ... : { ... }` 的**脚本块绑定里不可见**
+                    //   （实测抛 `ReferenceError: index is not defined`，
+                    //   每次委托创建都刷一条告警，被 category_manage_test 抓到）。
+                    //   改成从 page.qCats 里**按 key 反查自己是不是本组第一项**：
+                    //   比用下标更稳，也不依赖委托的创建顺序。
+                    readonly property bool isFirstOfGroup: {
+                        var cats = page.qCats || [];
+                        var me = String(modelData.key || "");
+                        var g = String(modelData.group || "");
+                        for (var i = 0; i < cats.length; i++) {
+                            var c = cats[i] || ({});
+                            if (String(c.group || "") !== g)
+                                continue;
+                            // 本组第一个出现的项 —— 就是自己吗？
+                            return String(c.key || "") === me;
+                        }
+                        return false;
+                    }
+                    // 第一项不画分隔（上面就是「全部分类」那一行）
+                    readonly property bool groupChanged:
+                        isFirstOfGroup && String(modelData.group || "") !== "main"
+                    // 分组标题只在「非 main 组」的组首画：
+                    // main 组的三项就是侧边栏的头三行，再顶一个空标题很怪。
+                    readonly property bool showGroupLabel: groupChanged
+                    height: (groupChanged ? 10 : 0)
+                            + (showGroupLabel ? 20 : 0) + 28
+
+                    // ---- 分组分隔线 ----
+                    Rectangle {
+                        visible: catRowWrap.groupChanged
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        anchors.top: parent.top
+                        anchors.topMargin: 4
+                        height: 1
+                        color: Theme.scrim(0.10)
+                    }
+
+                    // ---- 分组标题：分组切换处画一次 ----
+                    //
+                    // 用 Repeater 里「自己看上一项属于哪组」的办法判断，
+                    // 因为 Repeater 没有 section/header 机制（那是 ListView 的）。
+                    Text {
+                        objectName: "modCatGroup_" + (modelData.group || "")
+                        visible: catRowWrap.showGroupLabel
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.top: parent.top
+                        anchors.topMargin: 15
+                        text: modelData.groupLabel || ""
+                        color: Theme.textMute
+                        font.family: Theme.uiFont
+                        font.pixelSize: 10
+                        font.letterSpacing: 0.5
+                    }
+
+                    Rectangle {
+                        id: catRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 28
+                        radius: Theme.radiusXS
+                        property bool on: page.qCategory === modelData.key
+                        // ★ 只有**自建**分类能改名 / 删除（内置分类有固定含义，
+                        //   后端也会拒绝，见 `M.CATEGORY_LABELS`）。
+                        //   内置分类的 key 都是 `weapon` / `map` 这类词，
+                        //   自建的一律 `u_` 开头。
+                        readonly property bool custom: String(modelData.key || "")
+                                                        .indexOf("u_") === 0
                     // ★★ hover 必须用 **HoverHandler**，不能用
                     //   `cma.containsMouse`：
                     //
@@ -1159,9 +1231,12 @@ Item {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: page.mgr.setCategory(modelData.key)
                     }
+                    }
                 }
             }
+
         }
+
 
         // 侧边栏底部：目录入口
         Column {
@@ -1969,6 +2044,158 @@ Item {
             }
         }
 
+        // ---- 二级标签带（每组一行，铺在卡片区上方）
+        //
+        // ★ 四版迭代的来龙去脉（每次都是用户反馈）：
+        //   1) 塞在 148px 宽的侧栏底部 —— 两列各 65px，名字被省略号吃掉，
+        //      还要滚动。「位置不好看」。
+        //   2) 挪到卡片区上方横向一行 —— 位置对了，但 41 个武器名全挤在
+        //      一条带子里要横滚。「还是有点拥挤」。
+        //   3) 改成整体 Flow 自动换行 —— 不挤了，但 Flow 会把「组名」和
+        //      「胶囊」当成同一串元素一起换行，组名会浮到上一行去，
+        //      和它管的胶囊分离（实测截图里「手枪」悬在上一行）。
+        //   4) 现在：**每组独占一行** —— 左边固定宽度的组名，右边该组胶囊
+        //      自动换行。组名和胶囊永远在一起，也不会横滚。
+        Item {
+            id: catTagBar
+            objectName: "modCatTagBar"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.rightMargin: page.detailW + 12
+            anchors.top: statLine.bottom
+            anchors.topMargin: 8
+            visible: page.qCatTags.length > 0
+            // 最多显示 3 行，再多就上下滚（免得把卡片区挤没）
+            readonly property int maxRows: 3
+            height: {
+                if (!visible)
+                    return 0;
+                return Math.min(groupCol.height, 32 * maxRows) + 2;
+            }
+
+            Flickable {
+                id: tagFlick
+                anchors.fill: parent
+                contentWidth: width
+                contentHeight: groupCol.height
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Column {
+                    id: groupCol
+                    width: tagFlick.width
+                    spacing: 4
+
+                    Repeater {
+                        model: page.qCatTags
+                        delegate: Item {
+                            required property var modelData
+                            width: groupCol.width
+                            height: Math.max(28, tagFlowIn.height)
+
+                            // 左边：组名（固定宽度，右对齐，和胶囊列对齐成一条竖线）
+                            Text {
+                                id: groupName
+                                width: 62
+                                height: parent.height
+                                horizontalAlignment: Text.AlignRight
+                                verticalAlignment: Text.AlignVCenter
+                                rightPadding: 6
+                                text: modelData.group
+                                color: Theme.textMute
+                                font.family: Theme.uiFont
+                                font.pixelSize: 10
+                                font.letterSpacing: 0.4
+                                elide: Text.ElideRight
+                            }
+
+                            // 右边：这一组的胶囊，自动换行
+                            Flow {
+                                id: tagFlowIn
+                                anchors.left: groupName.right
+                                anchors.right: parent.right
+                                spacing: 6
+
+                                Repeater {
+                                    model: modelData.items
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        height: 26
+                                        width: tagTxt.implicitWidth + 18
+                                        radius: 13
+                                        readonly property bool on:
+                                            page.qCatTag === String(modelData.tag)
+                                        color: on
+                                               ? Qt.rgba(Theme.accent.r,
+                                                         Theme.accent.g,
+                                                         Theme.accent.b, 0.22)
+                                               : (tagMa.containsMouse
+                                                  ? Theme.scrim(0.12)
+                                                  : Theme.scrim(0.05))
+                                        border.width: on ? 1 : 0
+                                        border.color: Qt.rgba(Theme.accent.r,
+                                                              Theme.accent.g,
+                                                              Theme.accent.b, 0.5)
+                                        Behavior on color {
+                                            ColorAnimation { duration: 90 }
+                                        }
+
+                                        Text {
+                                            id: tagTxt
+                                            anchors.centerIn: parent
+                                            text: modelData.tag
+                                            color: parent.on ? Theme.accent
+                                                             : Theme.textDim
+                                            font.family: Theme.uiFont
+                                            font.pixelSize: 11
+                                        }
+
+                                        MouseArea {
+                                            id: tagMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: page.mgr.setCatTag(
+                                                String(modelData.tag))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 滚轮：超过 3 行时上下滚
+            WheelHandler {
+                target: null
+                onWheel: function (ev) {
+                    var max = Math.max(0, tagFlick.contentHeight - tagFlick.height);
+                    tagFlick.contentY = Math.max(
+                        0, Math.min(max, tagFlick.contentY - ev.angleDelta.y / 2));
+                }
+            }
+
+            // 底部渐隐：提示「下面还有」
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 14
+                visible: tagFlick.contentHeight > tagFlick.height + 2
+                gradient: Gradient {
+                    GradientStop {
+                        position: 0.0
+                        color: Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 0.0)
+                    }
+                    GradientStop {
+                        position: 1.0
+                        color: Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 0.92)
+                    }
+                }
+            }
+        }
+
         // ---- 卡片网格
         GridView {
             id: grid
@@ -1977,7 +2204,8 @@ Item {
             // 卡片从不会因详情开关而重排（跳行问题的根源被彻底移除）。
             anchors.right: parent.right
             anchors.rightMargin: page.detailW + 12
-            anchors.top: statLine.bottom
+            anchors.top: catTagBar.visible ? catTagBar.bottom
+                                           : statLine.bottom
             anchors.topMargin: 8
             anchors.bottom: batchBar.top
             anchors.bottomMargin: batchBar.height > 1 ? 10 : 0
@@ -2053,6 +2281,13 @@ Item {
                 required property string stem
                 required property string sizeText
                 required property string categoryLabel
+                // 卡片上用的短名（「武器」而不是「所有武器」）
+                //
+                // ★ 必须是 `required property`：Qt 6 的委托角色只有声明成
+                //   required 才会被自动绑定进来；写成普通 `property` 会静默拿到
+                //   undefined，于是卡片上永远显示 categoryLabel（「所有武器」）。
+                //   后端 `ModListModel.ROLES` 里也必须有这个名字，缺了同样拿不到。
+                required property string categoryShort
                 required property string content
                 // 不叫 enabled：Item 本身有 enabled，重名会让 QML 报
                 // 「overrides a member of the base object」，而且容易误伤可见性。
@@ -2258,7 +2493,8 @@ Item {
                     anchors.leftMargin: 7
                     anchors.rightMargin: 7
                     text: {
-                        var parts = [card.categoryLabel || "其他", card.sizeText || ""];
+                        var parts = [card.categoryShort || card.categoryLabel || "其他",
+                                     card.sizeText || ""];
                         if (card.content)
                             parts.push(card.content);
                         return parts.join(" · ");

@@ -265,21 +265,130 @@ def normalize_addons_dir(path: str) -> str:
 # ===========================================================================
 # 分类 / 内容标签
 # ===========================================================================
-# 顺序就是侧边栏的显示顺序
-CATEGORY_DEFS: list[tuple[str, str]] = [
-    ("xdr", "XDR动作模组"),
-    ("l4n", "L4N平台"),
-    ("survivor", "生还者"),
-    ("infected", "感染者"),
-    ("weapon", "武器"),
-    ("map", "地图"),
-    ("hud", "HUD"),
-    ("script", "脚本"),
-    ("sound", "音效"),
-    ("action", "动作"),
+# 顺序就是侧边栏的显示顺序。
+#
+# ★ 结构：两组
+#     group = "main"  → 用户最常用的三类，直接平铺在最上面
+#     group = "other" → 收进「其他」分组，默认收起、点开仍可单独筛
+#   需求原文：「所有人物、武器、物品，然后添加个其他栏，
+#   包含 L4N平台、HUD、地图、脚本、动作」。
+#
+#   元组含义：(key, 显示名, 分组)
+CATEGORY_DEFS: list[tuple[str, str, str]] = [
+    # ---- 主分类：人物 / 武器 / 物品（用户最常找的）----
+    ("survivor", "所有人物", "main"),
+    ("weapon", "所有武器", "main"),
+    ("item", "所有物品", "main"),
+    # ---- 「其他」分组：默认收起，展开后每一项仍可单独点 ----
+    ("l4n", "L4N平台", "other"),
+    ("hud", "HUD", "other"),
+    ("map", "地图", "other"),
+    ("script", "脚本", "other"),
+    ("action", "动作", "other"),
+    ("sound", "音效", "other"),
+    ("xdr", "XDR动作模组", "other"),
+    ("other", "未分类", "other"),
+]
+CATEGORY_LABELS = {k: v for k, v, _g in CATEGORY_DEFS}
+CATEGORY_GROUPS = {k: g for k, _v, g in CATEGORY_DEFS}
+
+# 卡片/徽标上用的**短名**：侧边栏写「所有人物」是为了当筛选按钮读着顺，
+# 但一张 MOD 卡片上写「所有人物」很怪，那里用短名。
+CATEGORY_SHORT_LABELS = {
+    "survivor": "人物",
+    "weapon": "武器",
+    "item": "物品",
+    "l4n": "L4N",
+    "hud": "HUD",
+    "map": "地图",
+    "script": "脚本",
+    "action": "动作",
+    "sound": "音效",
+    "xdr": "XDR",
+    "other": "未分类",
+}
+
+# 侧边栏分组标题（main 组没有标题，直接平铺）
+GROUP_DEFS: list[tuple[str, str]] = [
+    ("main", ""),
     ("other", "其他"),
 ]
-CATEGORY_LABELS = dict(CATEGORY_DEFS)
+GROUP_LABELS = dict(GROUP_DEFS)
+
+# ===========================================================================
+# 二级标签：具体实体名
+# ===========================================================================
+# ★ 用户要的是「所有人物名 / 武器名 / 道具名」，不是笼统的「人物 / 武器」。
+#
+#   但把 56 个武器名 + 16 个角色名全铺在侧边栏会有上百行，所以做成
+#   **大类 + 二级标签**：侧栏先选「人物」，上方再出一排
+#   `Coach(3) Ellis(5) Nick(2)…` 的子标签，点一下才真正筛。
+#
+#   子标签是**动态生成**的：只列出当前库里真实出现过的名字，
+#   避免几十个「0 个 MOD」的死标签。
+#
+# 大类 → 该类的二级标签从哪个字段来
+TAG_FIELD_BY_CATEGORY = {
+    "survivor": "catPeople",    # Coach / Ellis / Hunter / Tank …
+    "weapon": "catWeapons",     # AK-47 突击步枪 / 消防斧 / M16 …
+    "item": "catItems",         # 医疗包 / 燃烧弹药包 / 氧气瓶 …
+}
+
+
+def entity_tags(category: str, hit: dict) -> list[str]:
+    """从实体识别结果里取出「具体名字」列表（给二级标签用）。
+
+    ★ 一个 MOD 可能同时替换了几个东西（「板球棒、棒球棍」），
+      这里全都返回 —— 侧栏的计数要按「提到过」算，不是「只算第一个」。
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def add(name: str) -> None:
+        n = str(name or "").strip()
+        if n and n not in seen:
+            seen.add(n)
+            out.append(n)
+
+    if category == "survivor":
+        for x in (hit.get("survivors") or []):
+            add(x.get("label"))
+        for x in (hit.get("infected") or []):
+            add(x.get("label"))
+        if hit.get("common"):
+            add("普通感染者")
+    elif category in ("weapon", "item"):
+        for w in (hit.get("weapons") or []):
+            add(w.get("name"))
+    return out
+
+# ★★ 内部「细分类」→ 对外「大类」。
+#
+#   为什么要两层：引擎层面 `models/survivors/` 和 `models/infected/` 是两套完全
+#   不同的资源，细分成「幸存者 / 感染者」对"这 mod 换了谁"有用；但用户要的是
+#   侧边栏三个大类，感染者本质上也是「人物」。
+#
+#   所以：`entity_detect.classify()` 仍返回细分类（survivor / infected / weapon /
+#   item / other），落库前用这张表收敛成大类。
+FINE_TO_CATEGORY = {
+    "survivor": "survivor",
+    "infected": "survivor",     # 感染者也是「人物」
+    "weapon": "weapon",
+    "item": "item",
+    "map": "map",
+    "hud": "hud",
+    "script": "script",
+    "action": "action",
+    "sound": "sound",
+    "xdr": "xdr",
+    "l4n": "l4n",
+    "other": "other",
+}
+
+
+def to_category(fine_key: str) -> str:
+    """细分类 → 对外大类。认不出来一律归「未分类」。"""
+    return FINE_TO_CATEGORY.get(str(fine_key or ""), "other")
 
 # 创意工坊的 tag（英文）→ 我们的分类
 _TAG_TO_CATEGORY = {

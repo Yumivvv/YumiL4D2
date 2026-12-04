@@ -171,6 +171,72 @@ WEAPON_KIND = {
     "NPC": "人物",
 }
 
+# ★ 二级标签的**分组名**（侧边栏那排具体名字按这个分组显示）。
+#
+#   用户要求：「去掉什么具体哪个，改成分组形式」——
+#   也就是不要「具体是谁 / 具体哪把」这种口语标题，改成正经分组：
+#
+#      幸存者      Coach  Ellis  Nick  …
+#      特殊感染者   Hunter Charger …
+#      近战        消防斧 武士刀 …
+#      步枪        AK-47  M16  …
+#
+#   按 (大类, 细分类) 两级查：人物要分「幸存者 / 特感 / 普通感染者」，
+#   武器要分「手枪 / 冲锋枪 / 近战 / 投掷…」。
+TAG_GROUPS: dict[str, list[tuple[str, tuple[str, ...]]]] = {
+    "survivor": [
+        ("幸存者", ("Coach", "Ellis", "Nick", "Rochelle",
+                    "Bill", "Francis", "Louis", "Zoey")),
+        ("特殊感染者", ("Smoker", "Boomer", "Hunter", "Spitter",
+                        "Jockey", "Charger", "Tank", "Witch")),
+        ("普通感染者", ("普通感染者",)),
+    ],
+    "weapon": [
+        ("手枪", ()),
+        ("冲锋枪", ()),
+        ("霰弹枪", ()),
+        ("步枪", ()),
+        ("狙击枪", ()),
+        ("近战", ()),
+        ("投掷", ()),
+        ("重型", ()),
+        ("NPC", ()),
+    ],
+    "item": [
+        ("医疗", ()),
+        ("弹药", ()),
+        ("场景道具", ()),
+        ("其它道具", ()),
+    ],
+}
+
+
+def tag_group(category: str, tag_name: str) -> str:
+    """这个具体名字属于哪个分组（用于侧栏二级标签的分组标题）。
+
+    人物走 `TAG_GROUPS["survivor"]` 的显式名单；武器/物品按 `WEAPONS`
+    表里的 `kind` 字段查。查不到就返回该大类的兜底分组名。
+    """
+    cat = str(category or "")
+    name = str(tag_name or "")
+
+    if cat == "survivor":
+        for group, names in TAG_GROUPS["survivor"]:
+            if name in names:
+                return group
+        return "其它人物"
+
+    if cat in ("weapon", "item"):
+        # 先在 WEAPONS 里按显示名找到 kind
+        for wname, kind, _aliases in WEAPONS:
+            if wname == name:
+                # kind 直接就是分组名（手枪 / 近战 / 医疗 …）
+                return kind
+        return "其它"
+
+    return "其它"
+
+
 # 手臂模型：人物 mod 换手时必然带，**不能**当武器证据
 _ARMS_RE = re.compile(r"(?:^|/)(?:v_arms_[a-z0-9_]+|.*_arms)\.mdl$")
 
@@ -312,10 +378,17 @@ def detect_from_text(title: str, filename: str = "") -> dict:
 
 
 def classify(hit: dict) -> tuple[str, str]:
-    """把识别结果收敛成一个分类 key + 一句人话说明。
+    """把识别结果收敛成一个**细分类** key + 一句人话说明。
+
+    细分类是：
+        survivor / infected / weapon / item / map / other
+
+    ★ 上层（app/mods.py 的 `to_category`）再把 survivor+infected 合并成
+      「所有人物」，weapon → 「所有武器」，item → 「所有物品」。
+      分层的原因：感染者本质上也是「人物」，但内部还要知道它具体是哪个特感。
 
     优先级（越靠前越具体、越可信）：
-        地图 > 幸存者 > 特感 > 武器 > 物品 > 场景道具 > 其他
+        人物 > 特感 > 武器 > 物品 > 其他
 
     ★ 人物优先于武器，是因为人物 mod 必然带 `v_arms_*` / `models/weapons/v_arms_*`
       手臂模型；若按「有武器模型就是武器」判，所有人物 mod 都会跑到武器去。
@@ -332,8 +405,13 @@ def classify(hit: dict) -> tuple[str, str]:
         ws = hit["weapons"]
         kinds = {w["kind"] for w in ws}
         names = "、".join(w["name"] for w in ws[:3])
-        # 医疗/弹药算「物品」，近战/枪械算「武器」
+        # ★ 医疗 / 弹药 / 场景道具 归「物品」；近战 / 枪械 / 投掷 归「武器」。
+        #   （以前没有独立「物品」分类，统统塞进 weapon —— 用户要求分成三类。）
         if kinds <= {"医疗", "弹药"}:
-            return "weapon", names      # 目前没有独立「物品」分类，归到武器
+            return "item", names
+        if kinds <= {"医疗", "弹药", "场景道具", "道具"}:
+            return "item", names
+        if kinds and kinds <= {"场景道具", "道具"}:
+            return "item", names
         return "weapon", names
     return "other", ""

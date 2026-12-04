@@ -155,8 +155,8 @@ def main() -> int:
 
         badge = find_item(win, "modCategoryBadge")
         check("找得到 modCategoryBadge", badge is not None)
-        check("选中的这条自动判成了感染者（就是要被纠正的那种）",
-              deco.get("category") == "infected", deco.get("category"))
+        check("选中的这条自动判成了人物（就是要被纠正的那种）",
+              deco.get("category") == "survivor", deco.get("category"))
 
         clicked = click_item(win, badge)
         check("徽标坐标在窗口内、点得动", clicked is True)
@@ -201,7 +201,7 @@ def main() -> int:
         r = mgr.clearModCategory(deco["path"])
         check("clearModCategory 成功", r.get("ok") is True, str(r))
         back = mgr._find_mod(deco["path"])
-        check("回到自动判的感染者", back.get("category") == "infected",
+        check("回到自动判的人物", back.get("category") == "survivor",
               back.get("category"))
         check("手动标记清掉", back.get("categoryManual") is False)
 

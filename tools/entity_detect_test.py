@@ -127,25 +127,36 @@ def main() -> int:
         run(name, [path], "weapon", name)
 
     # ---------------------------------------------------------------- 7. 道具
-    print("=== 7. 医疗 / 投掷 / 弹药 / 场景道具 ===")
+    #
+    # ★ 这一节现在期望 `item`，不是 `weapon`：
+    #   用户要求分类改成「所有人物 / 所有武器 / 所有物品」三类，
+    #   所以医疗、弹药、场景道具从「武器」里拆出来，独立成「物品」。
+    #   （以前没有物品类，统统塞在 weapon 下。）
+    print("=== 7. 医疗 / 弹药 → 物品（不是武器）===")
     for path, name in (
         ("models/v_models/v_medkit.mdl", "医疗包"),
         ("models/v_models/v_painpills.mdl", "止痛药"),
         ("models/v_models/v_adrenaline.mdl", "肾上腺素"),
         ("models/v_models/v_defibrillator.mdl", "除颤器"),
-        ("models/v_models/v_bile_flask.mdl", "胆汁炸弹"),
-        ("models/v_models/v_molotov.mdl", "燃烧瓶"),
         ("models/v_models/v_incendiary_ammopack.mdl", "燃烧弹药包"),
         ("models/w_models/weapons/w_laser_sights.mdl", "激光瞄准器"),
     ):
+        run(name, [path], "item", name)
+
+    print("=== 7b. 投掷物 → 武器（它们是消耗型攻击手段，不是补给品）===")
+    for path, name in (
+        ("models/v_models/v_molotov.mdl", "燃烧瓶"),
+        ("models/v_models/v_bile_flask.mdl", "胆汁炸弹"),
+        ("models/v_models/v_pipebomb.mdl", "土制炸弹"),
+    ):
         run(name, [path], "weapon", name)
 
-    print("=== 8. 场景互动道具 ===")
+    print("=== 8. 场景互动道具 → 物品 ===")
     for path, name in (
         ("models/props_equipment/oxygentank01.mdl", "氧气瓶"),
         ("models/props_equipment/gas_pump.mdl", "汽油桶"),
     ):
-        run(name, [path], "weapon", name)
+        run(name, [path], "item", name)
 
     # ------------------------------------------------------ 9. 关键陷阱：手臂
     print("=== 9. 陷阱：人物 mod 带的 v_arms_* 不能判成武器 ===")

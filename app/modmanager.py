@@ -96,7 +96,8 @@ class ModListModel(QAbstractListModel):
         "enabledState", "mtimeText", "disabledName", "desc", "pageUrl",
         "selectable", "checked", "isLocal",
         # 卡片/详情用的扩展字段
-        "category", "categoryLabel", "content", "favorited", "tags",
+        "category", "categoryLabel", "categoryShort", "categoryFine",
+        "catTags", "content", "favorited", "tags",
         "categoryManual", "categoryAuto", "categoryAutoLabel", "catKey",
         "viewsText", "subsText", "createdText", "dirText", "selected",
         "hasUpdate", "updateText", "updatedText",
@@ -226,6 +227,9 @@ class ModManager(QObject):
         self._status_filter = 0  # 0=全部 1=已启用 2=未启用 3=创意工坊 4=我的收藏 5=可更新
         self._sort_mode = 0      # 0=默认 1=优先看启用 2=优先看禁用 3=优先看收藏 4=字母排序 5=最近导入
         self._category = ""      # "" = 全部分类
+        # 二级标签：具体实体名（Coach / AK-47 突击步枪 / 医疗包 …）
+        # "" = 该大类下不按名字筛
+        self._cat_tag = ""
         # 按「导入日期」筛选：
         #   _import_days > 0 表示「最近 N 天」（快捷档：1/7/30/180）
         #   _import_from / _import_to 是自定义区间（"YYYY-MM-DD"，空串=不限）
@@ -290,6 +294,7 @@ class ModManager(QObject):
         self._status_filter = 0
         self._filter = ""
         self._category = ""
+        self._cat_tag = ""
         self._min_mb = 0.0
         self._max_mb = 0.0
         self._delete_to_recycle = bool(self._cfg["delete_to_recycle"])
@@ -581,10 +586,14 @@ class ModManager(QObject):
 
     @Property("QVariantList", notify=modsChanged)
     def categoryCounts(self) -> list:
-        """侧边栏「分类」：返回 [{key,label,count}]。
+        """侧边栏「分类」：返回 [{key,label,count,group,groupLabel}]。
 
-        ★ 顺序 = 内置分类在前（按 CATEGORY_DEFS），用户自建分类接在后面。
-          「其他」总在最后 —— 它是兜底，排中间会让列表看着很乱。
+        ★ 结构是**两组**（见 app/mods.py 的 CATEGORY_DEFS）：
+            main  → 所有人物 / 所有武器 / 所有物品（直接平铺）
+            other → L4N平台 / HUD / 地图 / 脚本 / 动作 / 音效 / XDR / 未分类
+                    （收在「其他」分组里，默认收起、展开后每项仍可单独点）
+
+        ★ 顺序 = 内置分类按 CATEGORY_DEFS 的顺序，用户自建分类接在最后。
 
         ★★ 自建分类**即使 0 个 MOD 也要列出来**。
           以前这里对所有分类都套了「有内容才显示」，于是：
@@ -593,8 +602,10 @@ class ModManager(QObject):
           结果就是用户**永远找不到改名 / 删除的入口** ——
           而入口就挂在这一行上（用户报的「找不到删除和重命名的选项」）。
 
-          内置分类保持「有内容才显示」：它们有 11 个，全列出来会把侧边栏
-          撑得很长，而且没有 MOD 的内置分类本来也没什么可点。
+          内置分类保持「有内容才显示」：全列出来会把侧边栏撑得很长，
+          而且没有 MOD 的内置分类本来也没什么可点。
+          —— 但 main 组的三类例外：它们是仅有的三个主入口，
+          哪怕 0 个也留着，否则侧边栏会突然少一大块。
         """
         items = self._all_local + self._all_workshop
         tally: dict[str, int] = {}
@@ -602,10 +613,13 @@ class ModManager(QObject):
             key = m.get("category") or "other"
             tally[key] = tally.get(key, 0) + 1
         out = []
-        for key, label in M.CATEGORY_DEFS:
+        for key, label, group in M.CATEGORY_DEFS:
             n = tally.get(key, 0)
-            if n:
-                out.append({"key": key, "label": label, "count": n})
+            # main 组永远显示；other 组按「有内容才显示」
+            if n or group == "main":
+                out.append({"key": key, "label": label, "count": n,
+                            "group": group,
+                            "groupLabel": M.GROUP_LABELS.get(group, "")})
         for row in getattr(self, "_custom_categories", []):
             key = str(row.get("key") or "")
             if not key:
@@ -613,7 +627,9 @@ class ModManager(QObject):
             # ★ 不做 `if n` 过滤：0 个也要显示（否则删不掉、改不了名）
             out.append({"key": key,
                         "label": str(row.get("label") or key),
-                        "count": int(tally.get(key, 0))})
+                        "count": int(tally.get(key, 0)),
+                        "group": "custom",
+                        "groupLabel": "自建"})
         return out
 
     @Property(int, notify=modsChanged)
@@ -899,13 +915,31 @@ class ModManager(QObject):
             "selectable": True,
             "disabledName": "",
             # ---- 扩展 ----
-            "category": category,
-            "categoryLabel": self._category_label(category),
+            # ★ `category` 落库的是**对外大类**（survivor / weapon / item / 其他…），
+            #   `categoryFine` 保留细分类（survivor / infected / weapon / item）。
+            #   分两层的原因见 app/mods.py 的 FINE_TO_CATEGORY 注释：
+            #   感染者本质上也是「人物」，但内部还要知道它具体是哪个特感。
+            "category": M.to_category(category),
+            "categoryFine": category,
+            "categoryLabel": self._category_label(M.to_category(category)),
+            # 卡片上用短名：侧边栏写「所有武器」是为了当筛选按钮读着顺，
+            # 但一张 MOD 卡片上写「所有武器」很怪，那里用「武器」。
+            "categoryShort": M.CATEGORY_SHORT_LABELS.get(
+                M.to_category(category),
+                self._category_label(M.to_category(category))),
+            # ★ 具体实体名（二级标签）：Coach / AK-47 突击步枪 / 医疗包 …
+            #   侧栏点「人物」之后，上方那一排子标签就是从这里统计出来的。
+            #   一个 MOD 可能替换了多个东西（「板球棒、棒球棍」），全都留着。
+            "catTags": M.entity_tags(M.to_category(category),
+                                     (vpk or {}).get("entities") or {}),
+            # 实体识别原始结果：手动改分类时要靠它重算 catTags
+            # （不然把一条武器改成人物后，点「Coach」筛不出它）
+            "entities": dict((vpk or {}).get("entities") or {}),
             # 用户手动指定过没有（详情面板据此显示「已手动指定 · 恢复自动」）
             "categoryManual": bool(overridden),
             # 自动推断出来的那个分类（用户想恢复时给个参考）
-            "categoryAuto": category_auto,
-            "categoryAutoLabel": self._category_label(category_auto),
+            "categoryAuto": M.to_category(category_auto),
+            "categoryAutoLabel": self._category_label(M.to_category(category_auto)),
             "catKey": override_key,
             "content": M.describe_content(title, desc),
             "favorited": fav_key in self._favorites,
@@ -1273,6 +1307,7 @@ class ModManager(QObject):
             changed = True
         if self._category:
             self._category = ""
+            self._cat_tag = ""
             changed = True
         if self._min_mb or self._max_mb:
             self._min_mb = 0.0
@@ -1477,6 +1512,9 @@ class ModManager(QObject):
         if value == self._category:
             return
         self._category = value
+        # ★ 换大类时清掉二级标签：留着会变成「人物 + AK-47」这种空结果，
+        #   用户看到 0 条会以为 MOD 丢了。
+        self._cat_tag = ""
         self._apply_filter()
         self._remember_filters()
         if value:
@@ -1487,6 +1525,77 @@ class ModManager(QObject):
                     f"「{self._category_label(value)}」里还没有 MOD"
                     "（在这个分类下看的条目才能被归进来）")
         self.statusChanged.emit()
+
+    # ---------------------------------------------------------- 二级标签
+    @Property(str, notify=statusChanged)
+    def catTag(self) -> str:
+        """当前选中的二级标签（具体实体名）。空 = 不按名字筛。"""
+        return self._cat_tag
+
+    @Slot(str)
+    def setCatTag(self, tag: str) -> None:
+        """点二级标签：同一个再点一次就取消（符合「点击切换」的直觉）。"""
+        value = (tag or "").strip()
+        self._cat_tag = "" if value == self._cat_tag else value
+        self._apply_filter()
+        self.statusChanged.emit()
+        if self._cat_tag:
+            n = sum(1 for m in (self._all_local + self._all_workshop)
+                    if str(m.get("category") or "") == self._category
+                    and self._cat_tag in (m.get("catTags") or []))
+            self._set_status(f"「{self._cat_tag}」：{n} 个 MOD")
+
+    @Property("QVariantList", notify=statusChanged)
+    def catTags(self) -> list:
+        """当前大类下的二级标签，**按分组**返回：
+
+            [{group: "幸存者", items: [{tag, count}, …]},
+             {group: "特殊感染者", items: [...]},
+             …]
+
+        ★ 为什么分组：用户要「具体名字」，但 41 个武器名平铺一列会糊成一片。
+          按「手枪 / 步枪 / 近战 / 投掷…」分组后一眼能定位，
+          这也正是用户说的「改成分组形式」。
+
+        ★ notify 必须是 **statusChanged**，不能是 modsChanged：
+          切换大类（setCategory）只发 statusChanged、不发 modsChanged
+          （那会触发整个列表重建）。挂 modsChanged 的话，点了「所有人物」
+          这排标签**根本不会刷新** —— 实测就是「数据有 16 条、界面上一片空白」。
+
+        ★ 只列**真实出现过**的名字。全量铺 56 个武器名会有几十个「0 个」，
+          点进去一片空白，比没有这排标签更让人困惑。
+        """
+        cat = self._category
+        if not M.TAG_FIELD_BY_CATEGORY.get(cat):
+            return []
+        tally: dict[str, int] = {}
+        for m in (self._all_local + self._all_workshop):
+            if str(m.get("category") or "") != cat:
+                continue
+            for t in (m.get("catTags") or []):
+                name = str(t or "").strip()
+                if name:
+                    tally[name] = tally.get(name, 0) + 1
+        if not tally:
+            return []
+
+        # 按分组归拢，分组顺序取 TAG_GROUPS 里的声明顺序
+        order = [g for g, _n in ED.TAG_GROUPS.get(cat, [])]
+        buckets: dict[str, list] = {}
+        for name, n in tally.items():
+            g = ED.tag_group(cat, name)
+            buckets.setdefault(g, []).append({"tag": name, "count": n})
+        out = []
+        for g in order:
+            items = buckets.pop(g, None)
+            if items:
+                items.sort(key=lambda r: (-r["count"], r["tag"]))
+                out.append({"group": g, "items": items})
+        # 没排进声明顺序的分组（比如「其它人物」）接在最后
+        for g, items in sorted(buckets.items()):
+            items.sort(key=lambda r: (-r["count"], r["tag"]))
+            out.append({"group": g, "items": items})
+        return out
 
     @Slot()
     def resetFilters(self) -> None:
@@ -1502,7 +1611,8 @@ class ModManager(QObject):
         had_import = self.hasImportFilter
         # 排序也要算进「有没有东西可重置」，否则「只改了排序」时点重置会直接 return
         if not (self._filter or self._min_mb or self._max_mb
-                or self._status_filter or self._category or had_import
+                or self._status_filter or self._category or self._cat_tag
+                or had_import
                 or self._sort_mode):
             return
         self._filter = ""
@@ -1510,6 +1620,7 @@ class ModManager(QObject):
         self._max_mb = 0.0
         self._status_filter = 0
         self._category = ""
+        self._cat_tag = ""
         self._import_days = 0
         self._import_from = ""
         self._import_to = ""
@@ -1555,6 +1666,9 @@ class ModManager(QObject):
         # 侧边栏「分类」
         if self._category and (m.get("category") or "other") != self._category:
             return False
+        # 侧边栏「二级标签」：具体实体名（Coach / AK-47 / 医疗包）
+        if self._cat_tag and self._cat_tag not in (m.get("catTags") or []):
+            return False
         # 按导入日期
         if not self._match_import_date(m):
             return False
@@ -1565,6 +1679,7 @@ class ModManager(QObject):
             return
         any_filter = bool(self._filter or self._min_mb or self._max_mb
                           or self._status_filter or self._category
+                          or self._cat_tag
                           or self.hasImportFilter)
         merged: list[dict] = []
         for attr, model in (("_all_local", self._local), ("_all_workshop", self._workshop)):
@@ -1704,8 +1819,8 @@ class ModManager(QObject):
         内置分类即使当前一个 MOD 都没有也要列出来 —— 用户正是要
         「把这条塞进一个现在空着的分类」。
         """
-        out = [{"key": k, "label": lab, "custom": False}
-               for k, lab in M.CATEGORY_DEFS]
+        out = [{"key": k, "label": lab, "group": g, "custom": False}
+               for k, lab, g in M.CATEGORY_DEFS]
         for row in getattr(self, "_custom_categories", []):
             out.append({"key": str(row.get("key") or ""),
                         "label": str(row.get("label") or ""),
@@ -1730,9 +1845,27 @@ class ModManager(QObject):
                    for r in getattr(self, "_custom_categories", []))
 
     def _apply_category_to(self, mod: dict, key: str) -> None:
-        """把分类写进内存里的那一条（模型和详情面板都读它）。"""
+        """把分类写进内存里的那一条（模型和详情面板都读它）。
+
+        ★ 四个字段一起写，缺一个就会出现「侧栏是新的、卡片还是旧的」：
+            category       对外大类 key（筛选用它）
+            categoryLabel  侧栏/详情用的全名（「所有武器」）
+            categoryShort  卡片上用的短名（「武器」）
+            catTags        二级标签（具体实体名，Coach / AK-47 / 医疗包）
+
+        ★ catTags 要在这里重算：用户把一条 MOD 从「武器」手动改成「人物」后，
+          它的二级标签必须跟着换成人物名，否则点「Coach」筛不出它。
+        """
         mod["category"] = key
         mod["categoryLabel"] = self._category_label(key)
+        mod["categoryShort"] = M.CATEGORY_SHORT_LABELS.get(
+            key, self._category_label(key))
+        entities = (mod.get("entities") or {})
+        if entities:
+            mod["catTags"] = M.entity_tags(key, entities)
+        else:
+            # 这条没跑过实体识别（老缓存）→ 保留原标签，至少不会凭空消失
+            mod.setdefault("catTags", [])
 
     @Slot(str, str, result="QVariantMap")
     def setModCategory(self, path: str, key: str) -> dict:
@@ -1892,6 +2025,7 @@ class ModManager(QObject):
                 m["categoryManual"] = False
         if self._category == k:
             self._category = ""
+            self._cat_tag = ""
             self._remember_filters()
         self._refresh_selected_flags()
         self.modsChanged.emit()

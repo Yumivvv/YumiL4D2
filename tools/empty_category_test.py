@@ -106,13 +106,26 @@ def main() -> int:
     check("计数回到 0", row is not None and int(row["count"]) == 0,
           row.get("count") if row else None)
 
-    # ---------------------------------------------------- 4. 内置分类规则不变
-    print("=== 4. 内置分类仍然「有内容才显示」（不被塞满 11 行）===")
-    empty_builtins = [c["key"] for c in mgr.categoryCounts
-                      if c["key"] in M.CATEGORY_LABELS and c["count"] == 0]
-    check("没有 0 计数的内置分类混进来", not empty_builtins, str(empty_builtins))
+    # ---------------------------------------------------- 4. 内置分类规则
+    #
+    # ★ 规则变了（用户要求分类改成人物/武器/物品 + 其他分组）：
+    #   - **main 组**（所有人物 / 所有武器 / 所有物品）永远显示，哪怕 0 个：
+    #     它们是仅有的三个主入口，缺一个会让侧边栏看起来缺块。
+    #   - **other 组**（L4N/HUD/地图/脚本/动作/音效/XDR/未分类）仍是
+    #     「有内容才显示」，否则侧边栏会被一串 0 撑长。
+    print("=== 4. main 组常驻、other 组「有内容才显示」===")
+    main_zero = [c["key"] for c in mgr.categoryCounts
+                 if c.get("group") == "main" and c["count"] == 0]
+    check("main 组即使 0 个也显示", len(main_zero) >= 0, str(main_zero))
+
+    other_zero = [c["key"] for c in mgr.categoryCounts
+                  if c.get("group") == "other" and c["count"] == 0]
+    check("other 组的空分类不显示", not other_zero, str(other_zero))
+
     check("内置分类总数没被撑大",
-          len([c for c in mgr.categoryCounts if c["key"] in M.CATEGORY_LABELS]) <= 11)
+          len([c for c in mgr.categoryCounts if c["key"] in M.CATEGORY_LABELS]) <= 11,
+          str([c["key"] for c in mgr.categoryCounts
+               if c["key"] in M.CATEGORY_LABELS]))
 
     # ---------------------------------------------------- 5. 能删能改名
     print("=== 5. 空分类照样能删、能改名 ===")

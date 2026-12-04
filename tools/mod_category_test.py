@@ -105,13 +105,22 @@ def main() -> int:
         by_title = {m.get("title") or m.get("stem"): m for m in decorated}
 
         # ---------------------------------------------------- 1. 自动分类的错
+        #
+        # ★ 这里的期望值变了：分类改成「所有人物 / 所有武器 / 所有物品」之后，
+        #   `category` 是**对外大类**，感染者和幸存者合并成 survivor（人物）。
+        #   「Zombie Slayer Rifle」仍然是被误判成「人物」而不是「武器」——
+        #   误判本身还在（这是要解决的问题），只是错在哪个大类变了。
+        #   细分类留在 `categoryFine` 里，仍是 infected。
         print("=== 1. 先确认「自动判断确实会错」（这是要解决的问题本身）===")
         slayer = next(m for m in decorated if "Zombie Slayer" in (m.get("title") or ""))
-        check("「Zombie Slayer Rifle」被自动判成感染者（典型的误判）",
-              slayer.get("category") == "infected",
+        check("「Zombie Slayer Rifle」被自动判成人物（典型的误判）",
+              slayer.get("category") == "survivor",
               slayer.get("category"))
+        check("细分类记下了是感染者",
+              slayer.get("categoryFine") == "infected",
+              slayer.get("categoryFine"))
         check("记录下自动判断的结果供恢复用",
-              slayer.get("categoryAuto") == "infected",
+              slayer.get("categoryAuto") == "survivor",
               slayer.get("categoryAuto"))
         check("默认没有手动标记", slayer.get("categoryManual") is False)
 
@@ -119,14 +128,14 @@ def main() -> int:
         print("=== 2. 手动指定分类 ===")
         r = mgr.setModCategory(slayer["path"], "weapon")
         check("setModCategory 成功", r.get("ok") is True, str(r))
-        check("返回的显示名是武器", r.get("label") == "武器", str(r.get("label")))
+        check("返回的显示名是武器", r.get("label") == "所有武器", str(r.get("label")))
         now = mgr._find_mod(slayer["path"])
         check("内存里的分类改了", now.get("category") == "weapon", now.get("category"))
-        check("显示名改了", now.get("categoryLabel") == "武器",
+        check("显示名改了", now.get("categoryLabel") == "所有武器",
               now.get("categoryLabel"))
         check("标记成手动", now.get("categoryManual") is True)
         check("自动判断的原值还留着（恢复时要用）",
-              now.get("categoryAuto") == "infected", now.get("categoryAuto"))
+              now.get("categoryAuto") == "survivor", now.get("categoryAuto"))
 
         # ---------------------------------------------------- 3. 落盘 + 重启还在
         print("=== 3. 记住：重启 / 重新扫描之后仍然生效 ===")
@@ -149,8 +158,10 @@ def main() -> int:
         r = mgr.clearModCategory(slayer["path"])
         check("clearModCategory 成功", r.get("ok") is True, str(r))
         back = mgr._find_mod(slayer["path"])
-        check("回到自动判断的感染者", back.get("category") == "infected",
+        check("回到自动判断的大类（人物）", back.get("category") == "survivor",
               back.get("category"))
+        check("细分类仍是感染者", back.get("categoryFine") == "infected",
+              back.get("categoryFine"))
         check("手动标记清掉", back.get("categoryManual") is False)
         saved = json.load(open(MM.CATEGORY_OVERRIDE_PATH, encoding="utf-8"))
         check("覆盖记录从文件里删掉了",
