@@ -157,26 +157,25 @@ def main() -> int:
     cats = [c["key"] for c in mgr.categoryCounts]
     check("归了 MOD 之后仍在", key_del in cats, str(cats))
 
-    # ---------------------------------------------------- 2. 新建按钮
-    print("=== 2. 「+ 新建」点得动，而且没走出侧边栏 ===")
-    newbtn = find_item(win, "modCatNewBtn")
-    check("找得到「+ 新建」", newbtn is not None)
+    # ---------------------------------------------------- 2. 「管理分类」入口
+    print("=== 2. 「管理分类」行点得动，而且没走出侧边栏 ===")
+    # ★ 交互改版（2026-12）：原来「分类」标题行右端挂一个「+ 新建」小按钮、
+    #   每个自建分类悬停出「⋯」。用户后来要求侧栏做得「和创意工坊那种分类
+    #   差不多」，工坊的分类行是纯文字、没有按钮 —— 所以这两个入口合并成
+    #   分类区底部的一行「＋ 管理分类」（弹窗里既新建也改/删），
+    #   自建分类另外支持**右键**打开同一个弹窗。
+    newbtn = find_item(win, "modCatManageRow")
+    check("找得到「管理分类」行", newbtn is not None)
     if newbtn is not None:
-        # ★ 用户报过「新建按钮走出 UI 外面」：原来标题行用
-        #   `Row + leftPadding 8 + 弹性 Item(width-68)`，
-        #   8 + 文字 + 80 + 52 超过 sideCol.width(148)，
-        #   按钮右边界顶到 416（侧栏只到 408）。
-        #   现在改成「文字左锚 + 按钮右锚」，这里把它钉住。
         p0 = newbtn.mapToScene(QPointF(0, 0))
         right = p0.x() + newbtn.width()
         panel = find_item(win, "modPanelRoot")
         panel_x = panel.mapToScene(QPointF(0, 0)).x() if panel else 0.0
         sidebar_right = panel_x + 160        # page.sideW
-        check("★ 新建按钮没超出侧边栏右界",
-              right <= sidebar_right + 1,
+        check("★ 没超出侧边栏右界", right <= sidebar_right + 1,
               f"右边界 {right:.1f} vs 侧栏 {sidebar_right:.1f}")
-        check("新建按钮左边界也在侧栏内",
-              p0.x() >= panel_x, f"{p0.x():.1f} vs {panel_x:.1f}")
+        check("左边界也在侧栏内", p0.x() >= panel_x,
+              f"{p0.x():.1f} vs {panel_x:.1f}")
     ok = click(win, newbtn)
     check("点得动", ok is True)
     dlg = find_obj(win, "catMgrDlg")
@@ -191,15 +190,11 @@ def main() -> int:
         dlg.close()
     wait(300)
 
-    # ---------------------------------------------------- 3. 「⋯」能点到
-    print("=== 3. 自建分类的「⋯」点得动 -> 管理弹窗 ===")
-    # ★ 「⋯」在 Repeater 委托里，`findChild(objectName)` 查不到
-    #   （委托项不进 QObject 子对象树）。所以这里**按坐标找**：
-    #   枚举所有 QQuickItem，挑出「宽约 18、高约 20」的那个小方块
-    #   （就是 catTrail），按它的中心点一下，看弹窗开没开、key 对不对。
-    #
-    #   这也是唯一能证明「用户点得到」的办法 —— 上一轮工坊那颗
-    #   「重新加载」就是代码全对、按钮被别的图层盖住点不到。
+    # ---------------------------------------------------- 3. 右键自建分类能管理
+    print("=== 3. 右键自建分类 -> 管理弹窗 ===")
+    # ★ 自建分类的委托项不进 QObject 子对象树，`findChild` 查不到，
+    #   所以**按坐标**找：枚举 QQuickItem，挑出侧栏里那一整行（宽≈140、高=28），
+    #   再按行的纵向位置挑出「临时测试分类」那一行。
     def walk(item, out):
         out.append(item)
         for c in item.childItems():
@@ -207,51 +202,60 @@ def main() -> int:
 
     allitems: list = []
     walk(win.contentItem(), allitems)
-    cand = []
+    rows = []
     for it in allitems:
         try:
-            w = it.width()
-            h = it.height()
+            w, h = it.width(), it.height()
             v = it.property("visible")
         except Exception:
             continue
         if v is False:
             continue
-        # ★ 这块是「⋯」的容器（catTrail）：34 宽、20 高（右边让出 34px 给按钮）。
-        #   早期是 18 宽，和 cma 缩进的量对不上会留缝。
-        if 32 <= w <= 36 and 18 <= h <= 22:
+        # 侧栏的每一行：宽约 136（148 减滚动条留白 12）、高 26~30。
+        # 状态行和分类行都是这个尺寸 —— 无所谓，下面按**文字**精确定位。
+        if 120 <= w <= 155 and 24 <= h <= 32:
             p0 = it.mapToScene(QPointF(0, 0))
-            cand.append((it, p0.x(), p0.y(), w, h))
+            rows.append((it, p0.x(), p0.y(), w, h))
 
-    check("侧边栏里能找到「⋯」那块（34x20）", len(cand) > 0,
-          f"候选 {len(cand)} 个")
-    dlg = find_obj(win, "catMgrDlg")
-    hit = False
-    for it, x, y, w, h in cand:
-        # ★ 先 hover 到行内（不压住「⋯」），让整行 hover 成立 ——
-        #   这一步证明 hover 不再被子控件抢走。
-        row_pt = QPoint(int(x - 40), int(y + h / 2))
-        if 0 <= row_pt.x() < win.width():
-            QTest.mouseMove(win, row_pt)
-            wait(250)
-        # 再移到「⋯」上点下去
-        pt = QPoint(int(x + w - 15), int(y + h / 2))
-        if not (0 <= pt.x() < win.width() and 0 <= pt.y() < win.height()):
-            continue
-        QTest.mouseMove(win, pt)
-        wait(300)
-        QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, pt)
-        wait(250)
-        if dlg is not None and bool(dlg.property("opened")) \
-                and panel is not None \
-                and str(panel.property("catMgrKey")) == key_del:
-            hit = True
+    check("侧边栏里能找到分类行", len(rows) > 0, f"候选 {len(rows)} 个")
+
+    # ★ 更可靠的办法：不猜序号，直接**扫描所有分类行的文字**。
+    #   委托项的子对象树里能拿到 Text 的 text —— 「临时测试分类」是唯一
+    #   叫这个名字的行，找到它就等于找到了目标行。
+    target_row = None
+    for it, x, y, w, h in rows:
+        texts = []
+        stack = [it]
+        while stack:
+            cur = stack.pop()
+            try:
+                if cur.metaObject().className().startswith("QQuickText"):
+                    texts.append(str(cur.property("text") or ""))
+                stack.extend(cur.childItems())
+            except Exception:
+                continue
+        if "临时测试分类" in texts:
+            target_row = (it, x, y, w, h)
             break
-        if dlg is not None and bool(dlg.property("opened")):
-            dlg.close()
-            wait(120)
-    check("★ 点「⋯」能打开管理弹窗（hover 不再自锁）", hit is True,
-          f"试了 {len(cand)} 个候选")
+
+    check("按文字找到了「临时测试分类」那一行", target_row is not None,
+          f"扫了 {len(rows)} 行")
+
+    hit = False
+    if target_row is not None:
+        _it, x, y, w, h = target_row
+        pt = QPoint(int(x + w / 2), int(y + h / 2))
+        if 0 <= pt.x() < win.width() and 0 <= pt.y() < win.height():
+            QTest.mouseClick(win, Qt.RightButton, Qt.NoModifier, pt)
+            wait(350)
+            if dlg is not None and bool(dlg.property("opened")) \
+                    and panel is not None \
+                    and str(panel.property("catMgrKey")) == key_del:
+                hit = True
+    check("★ 右键分类行能打开管理弹窗", hit is True,
+          f"扫了 {len(rows)} 行")
+    check("★ 右键分类行能打开管理弹窗", hit is True,
+          f"扫了 {len(rows)} 行")
     check("分类名回填进输入框",
           str(panel.property("catMgrName")) == "临时测试分类",
           panel.property("catMgrName") if panel else "")
@@ -308,33 +312,27 @@ def main() -> int:
                    encoding="utf-8").read()
     check("有分类管理弹窗", 'objectName: "catMgrDlg"' in qml_src)
     check("有删除确认弹窗", 'objectName: "catDelDlg"' in qml_src)
-    check("有「+ 新建」按钮", 'objectName: "modCatNewBtn"' in qml_src)
-    check("有「⋯」按钮", 'objectName: "modCatMoreBtn"' in qml_src)
+    # ★ 交互改版（2026-12，用户要求侧栏「和创意工坊那种分类差不多」）：
+    #   「+ 新建」按钮行 + 悬停「⋯」合并成一行「＋ 管理分类」，
+    #   自建分类另外支持右键打开同一个弹窗。
+    check("有「管理分类」入口", 'objectName: "modCatManageRow"' in qml_src)
+    check("自建分类支持右键管理", "Qt.RightButton" in qml_src)
+    check("旧的「⋯」按钮已移除", 'objectName: "modCatMoreBtn"' not in qml_src)
+    check("旧的新建按钮已移除", 'objectName: "modCatNewBtn"' not in qml_src)
     check("新建调 createCategory", "mgr.createCategory(" in qml_src)
     check("改名调 renameCategory", "mgr.renameCategory(" in qml_src)
     check("删除调 deleteCategory", "mgr.deleteCategory(" in qml_src)
-    check("只有自建分类显示「⋯」（内置的不给改）",
-          'indexOf("u_") === 0' in qml_src)
     check("删除前有二次确认", "page.askDeleteCategory()" in qml_src)
-    # ★ hover 不能再依赖整行 MouseArea 的 containsMouse —— 那会和「⋯」
-    #   自己的 MouseArea 互相抢，导致按钮闪一下就没、点击被丢弃
-    #   （用户报的「还是没办法删除分类」）。
-    check("hover 用 HoverHandler，不依赖 cma.containsMouse",
-          "HoverHandler { id: rowHover }" in qml_src
-          and "readonly property bool hovered: rowHover.hovered" in qml_src)
     # ★ 只查代码行：注释里保留「不能这么写」的说明是有价值的。
     qml_code = [ln.strip() for ln in qml_src.splitlines()
                 if ln.strip() and not ln.strip().startswith("//")]
-    check("「⋯」不再写 enabled: shown（那会自锁）",
+    check("不再写 enabled: shown（那会自锁）",
           not any("enabled: shown" in ln for ln in qml_code),
           [ln for ln in qml_code if "enabled: shown" in ln][:2])
-    check("整行 MouseArea 给「⋯」让出右端",
-          "anchors.rightMargin: (parent.custom ? 34 : 0)" in qml_src)
-    # 新建按钮的布局：不能再用「Row + leftPadding + 弹性 Item」
-    head = qml_src.split('objectName: "modCatNewBtn"', 1)[0]
-    check("标题行不再用 leftPadding 撑布局",
-          "leftPadding: 8" not in head[-900:],
-          head[-200:].replace("\n", " "))
+    # 侧栏改成工坊风格后，分类行不带数字、不带分隔线
+    check("分类行不带数字（工坊风格）",
+          "text: modelData.count" not in qml_code
+          or "modelData.key === 0" in qml_src)
 
     print()
     # ---------------------------------------------------- 7. 告警

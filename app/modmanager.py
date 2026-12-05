@@ -227,9 +227,6 @@ class ModManager(QObject):
         self._status_filter = 0  # 0=全部 1=已启用 2=未启用 3=创意工坊 4=我的收藏 5=可更新
         self._sort_mode = 0      # 0=默认 1=优先看启用 2=优先看禁用 3=优先看收藏 4=字母排序 5=最近导入
         self._category = ""      # "" = 全部分类
-        # 二级标签：具体实体名（Coach / AK-47 突击步枪 / 医疗包 …）
-        # "" = 该大类下不按名字筛
-        self._cat_tag = ""
         # 按「导入日期」筛选：
         #   _import_days > 0 表示「最近 N 天」（快捷档：1/7/30/180）
         #   _import_from / _import_to 是自定义区间（"YYYY-MM-DD"，空串=不限）
@@ -294,7 +291,6 @@ class ModManager(QObject):
         self._status_filter = 0
         self._filter = ""
         self._category = ""
-        self._cat_tag = ""
         self._min_mb = 0.0
         self._max_mb = 0.0
         self._delete_to_recycle = bool(self._cfg["delete_to_recycle"])
@@ -1335,7 +1331,6 @@ class ModManager(QObject):
             changed = True
         if self._category:
             self._category = ""
-            self._cat_tag = ""
             changed = True
         if self._min_mb or self._max_mb:
             self._min_mb = 0.0
@@ -1540,9 +1535,6 @@ class ModManager(QObject):
         if value == self._category:
             return
         self._category = value
-        # ★ 换大类时清掉二级标签：留着会变成「人物 + AK-47」这种空结果，
-        #   用户看到 0 条会以为 MOD 丢了。
-        self._cat_tag = ""
         self._apply_filter()
         self._remember_filters()
         if value:
@@ -1554,76 +1546,6 @@ class ModManager(QObject):
                     "（在这个分类下看的条目才能被归进来）")
         self.statusChanged.emit()
 
-    # ---------------------------------------------------------- 二级标签
-    @Property(str, notify=statusChanged)
-    def catTag(self) -> str:
-        """当前选中的二级标签（具体实体名）。空 = 不按名字筛。"""
-        return self._cat_tag
-
-    @Slot(str)
-    def setCatTag(self, tag: str) -> None:
-        """点二级标签：同一个再点一次就取消（符合「点击切换」的直觉）。"""
-        value = (tag or "").strip()
-        self._cat_tag = "" if value == self._cat_tag else value
-        self._apply_filter()
-        self.statusChanged.emit()
-        if self._cat_tag:
-            n = sum(1 for m in (self._all_local + self._all_workshop)
-                    if str(m.get("category") or "") == self._category
-                    and self._cat_tag in (m.get("catTags") or []))
-            self._set_status(f"「{self._cat_tag}」：{n} 个 MOD")
-
-    @Property("QVariantList", notify=statusChanged)
-    def catTags(self) -> list:
-        """当前大类下的二级标签，**按分组**返回：
-
-            [{group: "幸存者", items: [{tag, count}, …]},
-             {group: "特殊感染者", items: [...]},
-             …]
-
-        ★ 为什么分组：用户要「具体名字」，但 41 个武器名平铺一列会糊成一片。
-          按「手枪 / 步枪 / 近战 / 投掷…」分组后一眼能定位，
-          这也正是用户说的「改成分组形式」。
-
-        ★ notify 必须是 **statusChanged**，不能是 modsChanged：
-          切换大类（setCategory）只发 statusChanged、不发 modsChanged
-          （那会触发整个列表重建）。挂 modsChanged 的话，点了「所有人物」
-          这排标签**根本不会刷新** —— 实测就是「数据有 16 条、界面上一片空白」。
-
-        ★ 只列**真实出现过**的名字。全量铺 56 个武器名会有几十个「0 个」，
-          点进去一片空白，比没有这排标签更让人困惑。
-        """
-        cat = self._category
-        if not M.TAG_FIELD_BY_CATEGORY.get(cat):
-            return []
-        tally: dict[str, int] = {}
-        for m in (self._all_local + self._all_workshop):
-            if str(m.get("category") or "") != cat:
-                continue
-            for t in (m.get("catTags") or []):
-                name = str(t or "").strip()
-                if name:
-                    tally[name] = tally.get(name, 0) + 1
-        if not tally:
-            return []
-
-        # 按分组归拢，分组顺序取 TAG_GROUPS 里的声明顺序
-        order = [g for g, _n in ED.TAG_GROUPS.get(cat, [])]
-        buckets: dict[str, list] = {}
-        for name, n in tally.items():
-            g = ED.tag_group(cat, name)
-            buckets.setdefault(g, []).append({"tag": name, "count": n})
-        out = []
-        for g in order:
-            items = buckets.pop(g, None)
-            if items:
-                items.sort(key=lambda r: (-r["count"], r["tag"]))
-                out.append({"group": g, "items": items})
-        # 没排进声明顺序的分组（比如「其它人物」）接在最后
-        for g, items in sorted(buckets.items()):
-            items.sort(key=lambda r: (-r["count"], r["tag"]))
-            out.append({"group": g, "items": items})
-        return out
 
     @Slot()
     def resetFilters(self) -> None:
@@ -1639,7 +1561,7 @@ class ModManager(QObject):
         had_import = self.hasImportFilter
         # 排序也要算进「有没有东西可重置」，否则「只改了排序」时点重置会直接 return
         if not (self._filter or self._min_mb or self._max_mb
-                or self._status_filter or self._category or self._cat_tag
+                or self._status_filter or self._category
                 or had_import
                 or self._sort_mode):
             return
@@ -1648,7 +1570,6 @@ class ModManager(QObject):
         self._max_mb = 0.0
         self._status_filter = 0
         self._category = ""
-        self._cat_tag = ""
         self._import_days = 0
         self._import_from = ""
         self._import_to = ""
@@ -1694,9 +1615,6 @@ class ModManager(QObject):
         # 侧边栏「分类」
         if self._category and (m.get("category") or "other") != self._category:
             return False
-        # 侧边栏「二级标签」：具体实体名（Coach / AK-47 / 医疗包）
-        if self._cat_tag and self._cat_tag not in (m.get("catTags") or []):
-            return False
         # 按导入日期
         if not self._match_import_date(m):
             return False
@@ -1707,7 +1625,6 @@ class ModManager(QObject):
             return
         any_filter = bool(self._filter or self._min_mb or self._max_mb
                           or self._status_filter or self._category
-                          or self._cat_tag
                           or self.hasImportFilter)
         merged: list[dict] = []
         for attr, model in (("_all_local", self._local), ("_all_workshop", self._workshop)):
@@ -2063,7 +1980,6 @@ class ModManager(QObject):
                 m["categoryManual"] = False
         if self._category == k:
             self._category = ""
-            self._cat_tag = ""
             self._remember_filters()
         self._refresh_selected_flags()
         self.modsChanged.emit()

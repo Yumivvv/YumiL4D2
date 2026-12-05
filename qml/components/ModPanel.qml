@@ -40,9 +40,36 @@ Item {
     // 撞上「mgr 还是 null」而刷一屏 TypeError。
     readonly property var qStatus: mgr ? mgr.statusCounts : ({})
     readonly property var qCats: mgr ? mgr.categoryCounts : []
-    // 二级标签：当前大类下真实出现过的**具体名字**（Coach / AK-47 / 医疗包）
-    readonly property var qCatTags: mgr ? mgr.catTags : []
-    readonly property string qCatTag: mgr ? mgr.catTag : ""
+    // ★ 分类按「组」组装好，侧栏直接照抄创意工坊那套渲染：
+    //     [{title: "人物", items: [{key,label,count}, …]}, …]
+    //   数据源是后端的 categoryCounts（已经按 CATEGORY_DEFS 排好序、
+    //   也处理好了「main 组永远显示 / other 组有内容才显示」）。
+    readonly property var qCatGroups: {
+        var cats = page.qCats || [];
+        var out = [];
+        var idx = {};
+        for (var i = 0; i < cats.length; ++i) {
+            var c = cats[i] || ({});
+            var g = String(c.group || "other");
+            var title = String(c.groupLabel || "");
+            // main 组没有标题（人物/武器/物品 直接平铺）
+            if (title === "" || title === "main")
+                title = "";
+            var at = idx[g];
+            if (at === undefined) {
+                at = out.length;
+                idx[g] = at;
+                out.push({ title: title, items: [] });
+            }
+            // ★ 带标题的组（「其他」）里的项要缩进一级，
+            //   和 main 组（人物/武器/物品）拉开层级。
+            out[at].items.push({
+                key: c.key, label: c.label, count: c.count,
+                group: g, nested: title !== ""
+            });
+        }
+        return out;
+    }
     readonly property int qStatusFilter: mgr ? mgr.statusFilter : 0
     readonly property string qCategory: mgr ? mgr.categoryFilter : ""
     // 当前选中分类的**显示名**（空分类的空状态提示要用它）。
@@ -826,6 +853,18 @@ Item {
     }
 
     // ==================================================================== 侧边栏
+    // ==================================================================== 侧边栏
+    //
+    // ★ 样式参照「创意工坊」页的分类河道（用户要求「做的和创意工坊那种分类
+    //   差不多」）：圆角面板 + 分组标题 + 纯文字行 + 选中项左侧强调色竖条。
+    //
+    // ★ 按用户要求做的删减：
+    //   · 没有「稍后看」（那是工坊专属的）
+    //   · 分类行**不带数字**（工坊也没有），只在状态区的「全部模组」保留总数
+    //   · 「新建」按钮行去掉 —— 改成分类区底部的「＋ 管理分类」一行
+    //   · 自建分类的悬停「⋯」去掉 —— 改成**右键**打开管理弹窗
+    //     顺带干掉了当年那个 hover 自锁的坑（见 category_manage_test 的注释）
+    //   · 组间分隔线去掉，靠组标题的间距区分（工坊就是这么做的）
     Rectangle {
         id: sidebar
         anchors.left: parent.left
@@ -837,406 +876,314 @@ Item {
         border.width: 1
         border.color: Theme.border
 
-        Column {
-            id: sideCol
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.topMargin: 10
-            anchors.bottom: sideFoot.top
-            // 侧栏不再放二级标签（它挪到了卡片区上方），这里不需要额外留白
-            anchors.bottomMargin: 8
-            anchors.leftMargin: 6
-            anchors.rightMargin: 6
-            spacing: 2
+        Flickable {
+            id: sideFlick
+            objectName: "modSideFlick"
+            anchors.fill: parent
+            anchors.margins: 10
+            contentWidth: width
+            contentHeight: sideCol.height
             clip: true
+            boundsBehavior: Flickable.StopAtBounds
 
-            Text {
-                text: "状态"
-                color: Theme.textMute
-                font.family: Theme.uiFont
-                font.pixelSize: 11
-                leftPadding: 8
-                topPadding: 4
-                bottomPadding: 4
+            ScrollBar.vertical: ScrollBar {
+                policy: ScrollBar.AsNeeded
+                width: 6
+                anchors.right: parent.right
+                anchors.rightMargin: 2
+                contentItem: Rectangle {
+                    implicitWidth: 6
+                    radius: 3
+                    color: parent.parent.pressed ? Theme.accent
+                           : (parent.parent.hovered ? Theme.scrim(0.3)
+                                                    : Theme.scrim(0.18))
+                }
+                background: Item { }
             }
 
-            Repeater {
-                model: [
-                    { key: 0, label: "全部模组", count: page.qStatus.all || 0 },
-                    { key: 1, label: "已启用", count: page.qStatus.enabled || 0 },
-                    { key: 2, label: "未启用", count: page.qStatus.disabled || 0 },
-                    { key: 3, label: "创意工坊", count: page.qStatus.workshop || 0 },
-                    { key: 6, label: "本地", count: page.qStatus.local || 0 },
-                    { key: 4, label: "我的收藏", count: page.qStatus.favorite || 0 },
-                    { key: 5, label: "可更新", count: page.qStatus.updatable || 0 }
-                ]
-                delegate: Rectangle {
-                    required property var modelData
+            Column {
+                id: sideCol
+                // 给滚动条让出宽度，否则行的右端会和滚动条叠在一起
+                width: sideFlick.width - 12
+                spacing: 3
+
+                // ============================================ 状态（工坊风格）
+                Text {
+                    leftPadding: 10
+                    text: "状态"
+                    color: Theme.textMute
+                    font.family: Theme.uiFont
+                    font.pixelSize: 10
+                    font.letterSpacing: 0.8
+                }
+                Item { width: 1; height: 2 }
+
+                Repeater {
+                    model: [
+                        { key: 0, label: "全部模组", count: page.qStatus.all || 0 },
+                        { key: 1, label: "已启用", count: page.qStatus.enabled || 0 },
+                        { key: 2, label: "未启用", count: page.qStatus.disabled || 0 },
+                        { key: 3, label: "创意工坊", count: page.qStatus.workshop || 0 },
+                        { key: 6, label: "本地", count: page.qStatus.local || 0 },
+                        { key: 4, label: "我的收藏", count: page.qStatus.favorite || 0 },
+                        { key: 5, label: "可更新", count: page.qStatus.updatable || 0 }
+                    ]
+                    delegate: Rectangle {
+                        required property var modelData
+                        width: sideCol.width
+                        height: 28
+                        radius: Theme.radiusXS
+                        readonly property bool on: page.qStatusFilter === modelData.key
+                        color: on
+                               ? Qt.rgba(Theme.accent.r, Theme.accent.g,
+                                         Theme.accent.b, 0.14)
+                               : (sma.containsMouse ? Theme.scrim(0.055)
+                                                    : "transparent")
+                        Behavior on color { ColorAnimation { duration: 90 } }
+
+                        // 选中竖条（和工坊一致：2px、贴左边）
+                        Rectangle {
+                            width: 2
+                            height: 14
+                            radius: 1
+                            x: 1
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: parent.on
+                            color: Theme.accent
+                        }
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData.label
+                            color: parent.on ? Theme.text : Theme.textDim
+                            font.family: Theme.uiFont
+                            font.pixelSize: 12
+                            font.weight: parent.on ? Font.DemiBold : Font.Normal
+                        }
+                        // 只有「全部模组」显示总数 —— 工坊的分类行也不带数字
+                        Text {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: modelData.key === 0 && modelData.count > 0
+                            text: modelData.count
+                            color: parent.on ? Theme.accent : Theme.textMute
+                            font.family: Theme.monoFont
+                            font.pixelSize: 9
+                        }
+                        MouseArea {
+                            id: sma
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: page.mgr.setStatusFilter(modelData.key)
+                        }
+                    }
+                }
+
+                Item { width: 1; height: 10 }
+                Rectangle { width: parent.width; height: 1; color: Theme.border }
+                Item { width: 1; height: 6 }
+
+                // ============================================ 分类（工坊风格）
+                Text {
+                    leftPadding: 10
+                    text: "分类"
+                    color: Theme.textMute
+                    font.family: Theme.uiFont
+                    font.pixelSize: 10
+                    font.letterSpacing: 0.8
+                }
+                Item { width: 1; height: 2 }
+
+                // 「全部分类」：清空分类筛选
+                Rectangle {
+                    objectName: "modCatAllRow"
                     width: sideCol.width
                     height: 28
                     radius: Theme.radiusXS
-                    property bool on: page.qStatusFilter === modelData.key
-                    color: on ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, sma.pressed ? 0.26 : 0.16)
-                              : (sma.pressed ? Theme.scrim(0.11)
-                                             : (sma.containsMouse ? Theme.scrim(0.05) : "transparent"))
+                    readonly property bool on: page.qCategory === ""
+                    color: on
+                           ? Qt.rgba(Theme.accent.r, Theme.accent.g,
+                                     Theme.accent.b, 0.14)
+                           : (acma.containsMouse ? Theme.scrim(0.055) : "transparent")
                     Behavior on color { ColorAnimation { duration: 90 } }
 
                     Rectangle {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 2
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 3
+                        width: 2
                         height: 14
-                        radius: 2
+                        radius: 1
+                        x: 1
+                        anchors.verticalCenter: parent.verticalCenter
                         visible: parent.on
                         color: Theme.accent
                     }
                     Text {
                         anchors.left: parent.left
-                        anchors.leftMargin: 13
+                        anchors.leftMargin: 12
                         anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
-                        color: parent.on ? Theme.text : (sma.containsMouse ? Theme.text : Theme.textDim)
+                        text: "全部分类"
+                        color: parent.on ? Theme.text : Theme.textDim
                         font.family: Theme.uiFont
                         font.pixelSize: 12
-                    }
-                    Text {
-                        anchors.right: parent.right
-                        anchors.rightMargin: 8
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.count > 0 ? modelData.count : ""
-                        color: parent.on ? Theme.accent : Theme.textMute
-                        font.family: Theme.uiFont
-                        font.pixelSize: 11
+                        font.weight: parent.on ? Font.DemiBold : Font.Normal
                     }
                     MouseArea {
-                        id: sma
+                        id: acma
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: page.mgr.setStatusFilter(modelData.key)
+                        onClicked: page.mgr.setCategory("")
                     }
                 }
-            }
 
-            Item { width: 1; height: 10 }
+                // 分组：main（人物/武器/物品）+ 其他。组标题由后端给。
+                Repeater {
+                    model: page.qCatGroups
+                    delegate: Column {
+                        required property var modelData
+                        width: sideCol.width
+                        spacing: 2
 
-            // 「分类」标题 + 「新建」入口
-            //
-            // ★ 以前这里只有一行静态文字「分类」，建了分类之后**没有任何地方
-            //   能改名或删除** —— 后端三个方法都在，但 QML 里一次都没调过。
-            //
-            // ★★ 布局必须用**锚定**，不能用「Row + 弹性 Item」：
-            //   原来写的是
-            //       Row { width: sideCol.width; leftPadding: 8
-            //             Text{...}; Item{ width: parent.width - 68 }; 按钮(52) }
-            //   `leftPadding` 让内容整体右移 8，而弹性 Item 又按 Row 的
-            //   **整宽**去减 —— 两者叠加后总宽 = 8 + 文字 + 80 + 52，
-            //   比 sideCol.width(148) 多了十几像素，按钮直接顶出侧边栏
-            //   （用户报的「新建按钮走出 UI 外面」）。
-            //   改成「文字左锚 + 按钮右锚」，谁都不会越界。
-            Item {
-                id: catHeadRow
-                width: sideCol.width
-                height: 22
+                        Item { width: 1; height: 4 }
+                        // 组标题：main 组（人物/武器/物品）不要标题，直接平铺 ——
+                        // 它们就是侧栏的第一段，再顶一个空标题很怪；
+                        // 「其他」组才有标题，用缩进 + 小字号区分开。
+                        //
+                        // ★ 不要写 `height: visible ? implicitHeight : 0` ——
+                        //   Text.height 依赖 implicitHeight、implicitHeight 又受
+                        //   height 约束，会触发 "Binding loop detected for
+                        //   property height"（实测）。用 visible 就够，
+                        //   Column 会自动跳过不可见子项的占位。
+                        Text {
+                            visible: modelData.title !== ""
+                            leftPadding: 10
+                            text: modelData.title
+                            color: Theme.textMute
+                            font.family: Theme.uiFont
+                            font.pixelSize: 10
+                            font.letterSpacing: 0.8
+                        }
+                        Item {
+                            width: 1
+                            height: 2
+                            visible: modelData.title !== ""
+                        }
 
-                Text {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "分类"
-                    color: Theme.textMute
-                    font.family: Theme.uiFont
-                    font.pixelSize: 11
+                        Repeater {
+                            model: modelData.items
+                            delegate: Rectangle {
+                                required property var modelData
+                                width: sideCol.width
+                                height: 28
+                                radius: Theme.radiusXS
+                                readonly property bool on:
+                                    page.qCategory === String(modelData.key)
+                                // 自建分类的 key 一律 u_ 开头
+                                readonly property bool custom:
+                                    String(modelData.key || "").indexOf("u_") === 0
+                                color: on
+                                       ? Qt.rgba(Theme.accent.r, Theme.accent.g,
+                                                 Theme.accent.b, 0.14)
+                                       : (chipMa.containsMouse
+                                          ? Theme.scrim(0.055) : "transparent")
+                                Behavior on color {
+                                    ColorAnimation { duration: 90 }
+                                }
+
+                                Rectangle {
+                                    width: 2
+                                    height: 14
+                                    radius: 1
+                                    x: 1
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: parent.on
+                                    color: Theme.accent
+                                }
+                                Text {
+                                    // 「其他」组缩进一点，和 main 组（人物/武器/物品）
+                                    // 拉开层级 —— 工坊那边也是靠缩进表示从属关系
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: modelData.nested ? 20 : 12
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.label
+                                    elide: Text.ElideRight
+                                    color: parent.on ? Theme.text : Theme.textDim
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: parent.on ? Font.DemiBold
+                                                           : Font.Normal
+                                }
+                                MouseArea {
+                                    id: chipMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    // ★ 右键 = 管理这个分类（改名/删除）。
+                                    //   原先是悬停出现「⋯」按钮，但那个交互当年
+                                    //   踩过 hover 自锁的坑；而且工坊的分类行本来
+                                    //   就干干净净没有按钮，右键更贴合这套样式。
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: function (m) {
+                                        if (m.button === Qt.RightButton)
+                                            page.openCategoryManager(
+                                                String(modelData.key));
+                                        else
+                                            page.mgr.setCategory(
+                                                String(modelData.key));
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
-                // 新建分类（贴右边界，宽度固定 52）
+                // 「＋ 管理分类」：合并了原来的「新建」按钮行和每个分类的「⋯」。
+                // 点一次打开管理弹窗（弹窗里能新建、也能改/删自建分类）。
+                Item { width: 1; height: 4 }
                 Rectangle {
-                    objectName: "modCatNewBtn"
-                    anchors.right: parent.right
-                    anchors.rightMargin: 2
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 52
-                    height: 18
-                    radius: 9
-                    color: newCatMa.containsMouse
-                           ? Qt.rgba(Theme.accent.r, Theme.accent.g,
-                                     Theme.accent.b, 0.22)
-                           : Qt.rgba(Theme.accent.r, Theme.accent.g,
-                                     Theme.accent.b, 0.10)
-                    border.width: 1
-                    border.color: Qt.rgba(Theme.accent.r, Theme.accent.g,
-                                          Theme.accent.b, 0.4)
+                    objectName: "modCatManageRow"
+                    width: sideCol.width
+                    height: 26
+                    radius: Theme.radiusXS
+                    color: mgrMa.containsMouse ? Theme.scrim(0.06) : "transparent"
                     Row {
-                        anchors.centerIn: parent
-                        spacing: 3
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 5
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "\uE710"      // Add
                             font.family: Theme.iconFont
-                            font.pixelSize: 8
-                            color: Theme.accent
+                            font.pixelSize: 9
+                            color: mgrMa.containsMouse ? Theme.accent
+                                                       : Theme.textMute
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "新建"
-                            color: Theme.accent
+                            text: "管理分类"
                             font.family: Theme.uiFont
-                            font.pixelSize: 10
+                            font.pixelSize: 11
+                            color: mgrMa.containsMouse ? Theme.accent
+                                                       : Theme.textMute
                         }
                     }
                     MouseArea {
-                        id: newCatMa
+                        id: mgrMa
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: page.openCategoryManager(null)
                     }
                 }
+
+                Item { width: 1; height: 14 }
             }
-
-            Rectangle {
-                width: sideCol.width
-                height: 28
-                radius: Theme.radiusXS
-                color: page.qCategory === ""
-                       ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, acma.pressed ? 0.26 : 0.16)
-                       : (acma.pressed ? Theme.scrim(0.11)
-                                       : (acma.containsMouse ? Theme.scrim(0.05) : "transparent"))
-                Text {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 13
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "全部分类"
-                    color: page.qCategory === "" ? Theme.text : (acma.containsMouse ? Theme.text : Theme.textDim)
-                    font.family: Theme.uiFont
-                    font.pixelSize: 12
-                }
-                MouseArea {
-                    id: acma
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: page.mgr.setCategory("")
-                }
-            }
-
-            Repeater {
-                model: page.qCats
-                delegate: Item {
-                    id: catRowWrap
-                    required property var modelData
-                    width: sideCol.width
-                    // 切换分组时：上方多留 10px 间隔 + 一条分隔线（8px 高）
-                    // 第一项上方不画标题（「分类」那一行已经说明了），只画组间分隔
-                    // ---- 分组分隔：不靠 index，靠「前面出现过哪些组」判断 ----
-                    //
-                    // ★ 为什么不用 Repeater 的 `index`：
-                    //   它在 `property ... : { ... }` 的**脚本块绑定里不可见**
-                    //   （实测抛 `ReferenceError: index is not defined`，
-                    //   每次委托创建都刷一条告警，被 category_manage_test 抓到）。
-                    //   改成从 page.qCats 里**按 key 反查自己是不是本组第一项**：
-                    //   比用下标更稳，也不依赖委托的创建顺序。
-                    readonly property bool isFirstOfGroup: {
-                        var cats = page.qCats || [];
-                        var me = String(modelData.key || "");
-                        var g = String(modelData.group || "");
-                        for (var i = 0; i < cats.length; i++) {
-                            var c = cats[i] || ({});
-                            if (String(c.group || "") !== g)
-                                continue;
-                            // 本组第一个出现的项 —— 就是自己吗？
-                            return String(c.key || "") === me;
-                        }
-                        return false;
-                    }
-                    // 第一项不画分隔（上面就是「全部分类」那一行）
-                    readonly property bool groupChanged:
-                        isFirstOfGroup && String(modelData.group || "") !== "main"
-                    // 分组标题只在「非 main 组」的组首画：
-                    // main 组的三项就是侧边栏的头三行，再顶一个空标题很怪。
-                    readonly property bool showGroupLabel: groupChanged
-                    height: (groupChanged ? 10 : 0)
-                            + (showGroupLabel ? 20 : 0) + 28
-
-                    // ---- 分组分隔线 ----
-                    Rectangle {
-                        visible: catRowWrap.groupChanged
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        anchors.top: parent.top
-                        anchors.topMargin: 4
-                        height: 1
-                        color: Theme.scrim(0.10)
-                    }
-
-                    // ---- 分组标题：分组切换处画一次 ----
-                    //
-                    // 用 Repeater 里「自己看上一项属于哪组」的办法判断，
-                    // 因为 Repeater 没有 section/header 机制（那是 ListView 的）。
-                    Text {
-                        objectName: "modCatGroup_" + (modelData.group || "")
-                        visible: catRowWrap.showGroupLabel
-                        anchors.left: parent.left
-                        anchors.leftMargin: 10
-                        anchors.top: parent.top
-                        anchors.topMargin: 15
-                        text: modelData.groupLabel || ""
-                        color: Theme.textMute
-                        font.family: Theme.uiFont
-                        font.pixelSize: 10
-                        font.letterSpacing: 0.5
-                    }
-
-                    Rectangle {
-                        id: catRow
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 28
-                        radius: Theme.radiusXS
-                        property bool on: page.qCategory === modelData.key
-                        // ★ 只有**自建**分类能改名 / 删除（内置分类有固定含义，
-                        //   后端也会拒绝，见 `M.CATEGORY_LABELS`）。
-                        //   内置分类的 key 都是 `weapon` / `map` 这类词，
-                        //   自建的一律 `u_` 开头。
-                        readonly property bool custom: String(modelData.key || "")
-                                                        .indexOf("u_") === 0
-                    // ★★ hover 必须用 **HoverHandler**，不能用
-                    //   `cma.containsMouse`：
-                    //
-                    //   「⋯」那颗小按钮要靠 hover 才显形，而它的 MouseArea
-                    //   一出现就会把 hover 从整行的 cma 手里抢走 →
-                    //   cma.containsMouse 变 false → hovered 变 false →
-                    //   opacity 归 0 且 `enabled` 也归 0 → 那一刻点击被丢弃。
-                    //   结果就是「⋯ 闪一下就没了，点它没反应」——
-                    //   用户报的「还是没办法删除分类」就是这个。
-                    //
-                    //   HoverHandler 只看**指针是否落在这个 Item 的几何范围内**，
-                    //   子项抢不抢都不影响，所以不会自锁。
-                    readonly property bool hovered: rowHover.hovered
-                    color: on ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
-                              : (hovered ? Theme.scrim(0.05) : "transparent")
-                    Behavior on color { ColorAnimation { duration: 90 } }
-
-                    HoverHandler { id: rowHover }
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 2
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 3
-                        height: 14
-                        radius: 2
-                        visible: parent.on
-                        color: Theme.accent
-                    }
-
-                    Text {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 13
-                        anchors.right: catTrail.left
-                        anchors.rightMargin: 8
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: modelData.label
-                        elide: Text.ElideRight
-                        color: parent.on ? Theme.text : (parent.hovered ? Theme.text : Theme.textDim)
-                        font.family: Theme.uiFont
-                        font.pixelSize: 12
-                    }
-
-                    // 右端：自建分类悬停时显示「⋯」（数量让位给它）
-                    //
-                    // ★ 这块占**最右 34px**，和上面 `cma` 的
-                    //   `anchors.rightMargin: 34` 严丝合缝地对接：
-                    //   左边 34px 之外归整行点击，右边这 34px 归「⋯」。
-                    //   以前 catTrail 右边距是 8、宽 18（只占 26px），
-                    //   和 cma 缩进的量对不上，中间会留缝 ——
-                    //   落在缝里的点击谁也接不到。
-                    Item {
-                        id: catTrail
-                        objectName: "modCatTrail_" + modelData.key
-                        anchors.right: parent.right
-                        anchors.rightMargin: 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 34
-                        height: 20
-                        z: 2
-
-                        Text {
-                            anchors.right: parent.right
-                            anchors.rightMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: !(catRow.custom && catRow.hovered)
-                            text: modelData.count
-                            color: catRow.on ? Theme.accent : Theme.textMute
-                            font.family: Theme.uiFont
-                            font.pixelSize: 11
-                        }
-
-                        // 「⋯」→ 重命名 / 删除
-                        //
-                        // ★ 用 `opacity` 控制显隐，不用 `visible`：
-                        //   `visible: false` 的 Item 不参与命中测试。
-                        //   但**绝不能同时写 `enabled: shown`** ——
-                        //   shown 依赖 hover，而 hover 一旦被子控件影响就会
-                        //   自锁（按钮变灰的一瞬间点击被丢弃）。这里保持
-                        //   enabled 常真，只是看不见而已。
-                        Rectangle {
-                            objectName: "modCatMoreBtn"
-                            anchors.right: parent.right
-                            anchors.rightMargin: 4
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 22
-                            height: 20
-                            radius: 4
-                            readonly property bool shown: catRow.custom
-                                                          && catRow.hovered
-                            opacity: shown ? 1 : 0
-                            color: catMoreMa.containsMouse
-                                   ? Theme.scrim(0.16) : "transparent"
-                            Text {
-                                anchors.centerIn: parent
-                                text: "\uE712"      // More
-                                font.family: Theme.iconFont
-                                font.pixelSize: 10
-                                color: catMoreMa.containsMouse
-                                       ? Theme.accent : Theme.textDim
-                                visible: parent.opacity > 0
-                            }
-                            MouseArea {
-                                id: catMoreMa
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: page.openCategoryManager(modelData.key)
-                            }
-                        }
-                    }
-
-                    MouseArea {
-                        id: cma
-                        anchors.fill: parent
-                        // ★ 自建分类要把右端那 34px 让给「⋯」：
-                        //   整行 MouseArea 铺满的话会抢走点击，
-                        //   「⋯」自己的 MouseArea 永远收不到（这就是
-                        //   「点了没反应」的另一半原因）。
-                        //   这里用 anchors.rightMargin 把 cma 缩进去 ——
-                        //   点击落在右边那条缝里时，自然由「⋯」接住。
-                        anchors.rightMargin: (parent.custom ? 34 : 0)
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: page.mgr.setCategory(modelData.key)
-                    }
-                    }
-                }
-            }
-
         }
-
 
         // 侧边栏底部：目录入口
         Column {
@@ -1273,7 +1220,6 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    // 打开的是创意工坊文件夹（addons/workshop）
                     onClicked: page.mgr.openWorkshopFolder()
                 }
             }
@@ -1297,7 +1243,6 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    // 打开的是本地 MOD 文件夹（addons 根目录）
                     onClicked: page.mgr.openAddonsFolder()
                 }
             }
@@ -2044,157 +1989,6 @@ Item {
             }
         }
 
-        // ---- 二级标签带（每组一行，铺在卡片区上方）
-        //
-        // ★ 四版迭代的来龙去脉（每次都是用户反馈）：
-        //   1) 塞在 148px 宽的侧栏底部 —— 两列各 65px，名字被省略号吃掉，
-        //      还要滚动。「位置不好看」。
-        //   2) 挪到卡片区上方横向一行 —— 位置对了，但 41 个武器名全挤在
-        //      一条带子里要横滚。「还是有点拥挤」。
-        //   3) 改成整体 Flow 自动换行 —— 不挤了，但 Flow 会把「组名」和
-        //      「胶囊」当成同一串元素一起换行，组名会浮到上一行去，
-        //      和它管的胶囊分离（实测截图里「手枪」悬在上一行）。
-        //   4) 现在：**每组独占一行** —— 左边固定宽度的组名，右边该组胶囊
-        //      自动换行。组名和胶囊永远在一起，也不会横滚。
-        Item {
-            id: catTagBar
-            objectName: "modCatTagBar"
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.rightMargin: page.detailW + 12
-            anchors.top: statLine.bottom
-            anchors.topMargin: 8
-            visible: page.qCatTags.length > 0
-            // 最多显示 3 行，再多就上下滚（免得把卡片区挤没）
-            readonly property int maxRows: 3
-            height: {
-                if (!visible)
-                    return 0;
-                return Math.min(groupCol.height, 32 * maxRows) + 2;
-            }
-
-            Flickable {
-                id: tagFlick
-                anchors.fill: parent
-                contentWidth: width
-                contentHeight: groupCol.height
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-
-                Column {
-                    id: groupCol
-                    width: tagFlick.width
-                    spacing: 4
-
-                    Repeater {
-                        model: page.qCatTags
-                        delegate: Item {
-                            required property var modelData
-                            width: groupCol.width
-                            height: Math.max(28, tagFlowIn.height)
-
-                            // 左边：组名（固定宽度，右对齐，和胶囊列对齐成一条竖线）
-                            Text {
-                                id: groupName
-                                width: 62
-                                height: parent.height
-                                horizontalAlignment: Text.AlignRight
-                                verticalAlignment: Text.AlignVCenter
-                                rightPadding: 6
-                                text: modelData.group
-                                color: Theme.textMute
-                                font.family: Theme.uiFont
-                                font.pixelSize: 10
-                                font.letterSpacing: 0.4
-                                elide: Text.ElideRight
-                            }
-
-                            // 右边：这一组的胶囊，自动换行
-                            Flow {
-                                id: tagFlowIn
-                                anchors.left: groupName.right
-                                anchors.right: parent.right
-                                spacing: 6
-
-                                Repeater {
-                                    model: modelData.items
-                                    delegate: Rectangle {
-                                        required property var modelData
-                                        height: 26
-                                        width: tagTxt.implicitWidth + 18
-                                        radius: 13
-                                        readonly property bool on:
-                                            page.qCatTag === String(modelData.tag)
-                                        color: on
-                                               ? Qt.rgba(Theme.accent.r,
-                                                         Theme.accent.g,
-                                                         Theme.accent.b, 0.22)
-                                               : (tagMa.containsMouse
-                                                  ? Theme.scrim(0.12)
-                                                  : Theme.scrim(0.05))
-                                        border.width: on ? 1 : 0
-                                        border.color: Qt.rgba(Theme.accent.r,
-                                                              Theme.accent.g,
-                                                              Theme.accent.b, 0.5)
-                                        Behavior on color {
-                                            ColorAnimation { duration: 90 }
-                                        }
-
-                                        Text {
-                                            id: tagTxt
-                                            anchors.centerIn: parent
-                                            text: modelData.tag
-                                            color: parent.on ? Theme.accent
-                                                             : Theme.textDim
-                                            font.family: Theme.uiFont
-                                            font.pixelSize: 11
-                                        }
-
-                                        MouseArea {
-                                            id: tagMa
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: page.mgr.setCatTag(
-                                                String(modelData.tag))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 滚轮：超过 3 行时上下滚
-            WheelHandler {
-                target: null
-                onWheel: function (ev) {
-                    var max = Math.max(0, tagFlick.contentHeight - tagFlick.height);
-                    tagFlick.contentY = Math.max(
-                        0, Math.min(max, tagFlick.contentY - ev.angleDelta.y / 2));
-                }
-            }
-
-            // 底部渐隐：提示「下面还有」
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 14
-                visible: tagFlick.contentHeight > tagFlick.height + 2
-                gradient: Gradient {
-                    GradientStop {
-                        position: 0.0
-                        color: Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 0.0)
-                    }
-                    GradientStop {
-                        position: 1.0
-                        color: Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 0.92)
-                    }
-                }
-            }
-        }
 
         // ---- 卡片网格
         GridView {
@@ -2204,8 +1998,7 @@ Item {
             // 卡片从不会因详情开关而重排（跳行问题的根源被彻底移除）。
             anchors.right: parent.right
             anchors.rightMargin: page.detailW + 12
-            anchors.top: catTagBar.visible ? catTagBar.bottom
-                                           : statLine.bottom
+            anchors.top: statLine.bottom
             anchors.topMargin: 8
             anchors.bottom: batchBar.top
             anchors.bottomMargin: batchBar.height > 1 ? 10 : 0

@@ -151,7 +151,7 @@ WEAPONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("爆炸弹药包", "弹药", ("explosive_ammopack", "v_explosive_ammopack",
                         "w_eq_explosive", "爆炸弹药")),
     ("激光瞄准器", "弹药", ("laser_sights", "w_laser_sights", "激光")),
-    ("弹药堆", "弹药", ("ammo", "ammo_stack")),
+    ("弹药堆", "弹药", ("ammo_stack", "w_eq_ammo", "v_ammo")),
     # ---- 场景互动道具 ----
     ("汽油桶", "场景道具", ("gascan", "gascan", "油桶", "汽油桶")),
     ("丙烷罐", "场景道具", ("propanetank", "propane", "丙烷")),
@@ -206,7 +206,7 @@ TAG_GROUPS: dict[str, list[tuple[str, tuple[str, ...]]]] = {
         ("医疗", ()),
         ("弹药", ()),
         ("场景道具", ()),
-        ("其它道具", ()),
+        ("道具", ()),
     ],
 }
 
