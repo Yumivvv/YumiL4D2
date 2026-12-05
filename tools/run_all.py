@@ -61,6 +61,7 @@ DEFAULT_SUITE = [
     "filter_ui_test",
     "mod_category_test",
     "cat_tag_test",
+    "duplicate_test",
     "mod_category_ui_test",
     "mod_category_width_test",
     "category_manage_test",

@@ -71,6 +71,8 @@ Item {
         return out;
     }
     readonly property int qStatusFilter: mgr ? mgr.statusFilter : 0
+    // 重复替换明细：[{tag, count, mods:[{name,enabled,…}]}]
+    readonly property var qDupGroups: mgr ? mgr.duplicateGroups : []
     readonly property string qCategory: mgr ? mgr.categoryFilter : ""
     // 当前选中分类的**显示名**（空分类的空状态提示要用它）。
     // ★ 不能在 QML 里按 key 反查 `M.CATEGORY_LABELS`（那是 Python 的），
@@ -926,7 +928,11 @@ Item {
                         { key: 3, label: "创意工坊", count: page.qStatus.workshop || 0 },
                         { key: 6, label: "本地", count: page.qStatus.local || 0 },
                         { key: 4, label: "我的收藏", count: page.qStatus.favorite || 0 },
-                        { key: 5, label: "可更新", count: page.qStatus.updatable || 0 }
+                        { key: 5, label: "可更新", count: page.qStatus.updatable || 0 },
+                        // ★ 重复：装了多个替换同一把枪/同一个角色的 MOD。
+                        //   0 个时也显示（灰着），让用户知道「有这么个检查」
+                        //   而不是「列表里没有 = 这功能不存在」。
+                        { key: 7, label: "重复替换", count: page.qStatus.duplicate || 0 }
                     ]
                     delegate: Rectangle {
                         required property var modelData
@@ -1989,6 +1995,142 @@ Item {
             }
         }
 
+        // ---- 「重复替换」明细
+        //
+        // 只在侧栏选了「重复替换」（statusFilter=7）时出现。
+        //
+        // ★ 为什么要有这块：卡片本身只能告诉你「这个 MOD 换了 M16」，
+        //   看不出「还有谁也换了 M16」。而 L4D2 里同一个模型只会加载一份，
+        //   装了两个替换武士刀的 MOD，实际生效的是 addonlist 里靠后的那个，
+        //   另一个白装了 —— 这对用户是个真实损失，必须能一眼看清「谁和谁抢」。
+        //
+        // ★ 这里只**列出冲突关系**，不替用户做选择（不禁用、不删除）：
+        //   到底留哪个是他的审美判断，程序不该猜。
+        Rectangle {
+            id: dupPanel
+            objectName: "modDupPanel"
+            visible: page.qStatusFilter === 7 && page.qDupGroups.length > 0
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.rightMargin: page.detailW + 12
+            anchors.top: statLine.bottom
+            anchors.topMargin: 6
+            // 最多显示 3 组，多了滚动，别把卡片区挤没
+            readonly property int maxRows: 3
+            height: visible ? Math.min(dupCol.height, 34 * maxRows) + 12 : 0
+            radius: Theme.radiusXS
+            color: Qt.rgba(0.98, 0.65, 0.25, 0.06)
+            border.width: 1
+            border.color: Qt.rgba(0.98, 0.65, 0.25, 0.22)
+
+            Flickable {
+                id: dupFlick
+                anchors.fill: parent
+                anchors.margins: 6
+                contentWidth: width
+                contentHeight: dupCol.height
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Column {
+                    id: dupCol
+                    width: dupFlick.width
+                    spacing: 4
+
+                    Repeater {
+                        model: page.qDupGroups
+                        delegate: Item {
+                            required property var modelData
+                            width: dupCol.width
+                            height: 30
+
+                            // 整行可点：点了就把这一组的相关 MOD 选中，
+                            // 用户不用自己在 33 个卡片里找「哪几个是抢武士刀的」。
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 4
+                                color: dupRowMa.containsMouse
+                                       ? Theme.scrim(0.06) : "transparent"
+                            }
+
+                            Text {
+                                id: dupTag
+                                width: 96
+                                height: parent.height
+                                verticalAlignment: Text.AlignVCenter
+                                text: modelData.tag
+                                elide: Text.ElideRight
+                                color: Theme.text
+                                font.family: Theme.uiFont
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                leftPadding: 4
+                            }
+                            Text {
+                                anchors.left: dupTag.right
+                                anchors.leftMargin: 6
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - dupTag.width - 70
+                                text: {
+                                    var names = [];
+                                    for (var i = 0; i < modelData.mods.length; ++i) {
+                                        var m = modelData.mods[i];
+                                        names.push((m.enabled ? "" : "○")
+                                                   + String(m.name || "").trim());
+                                    }
+                                    return names.join("  ×  ");
+                                }
+                                elide: Text.ElideRight
+                                color: Theme.textDim
+                                font.family: Theme.uiFont
+                                font.pixelSize: 10
+                            }
+                            Text {
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: modelData.count + " 个抢"
+                                color: Qt.rgba(0.98, 0.65, 0.25, 1.0)
+                                font.family: Theme.monoFont
+                                font.pixelSize: 9
+                                rightPadding: 4
+                            }
+
+                            // 点一行 = 把这一组的冲突清单复制到剪贴板。
+                            // ★ 为什么不做「点一下选中这些卡片」：那会和
+                            //   现有的多选（勾选态）打架，用户勾了一半再点这里
+                            //   会被清掉。复制成文字更安全，也方便他去群里问人。
+                            MouseArea {
+                                id: dupRowMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    var lines = ["【" + modelData.tag + "】被 "
+                                                 + modelData.count + " 个 MOD 替换："];
+                                    for (var i = 0; i < modelData.mods.length; ++i) {
+                                        var m = modelData.mods[i];
+                                        lines.push("  " + (m.enabled ? "[启用]"
+                                                                     : "[禁用]")
+                                                   + " " + m.name);
+                                    }
+                                    core.copyText(lines.join("\n"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 滚轮：冲突多时能上下滚（同屏只放 3 组）
+            WheelHandler {
+                target: null
+                onWheel: function (ev) {
+                    var max = Math.max(0, dupFlick.contentHeight - dupFlick.height);
+                    dupFlick.contentY = Math.max(
+                        0, Math.min(max, dupFlick.contentY - ev.angleDelta.y / 2));
+                }
+            }
+        }
 
         // ---- 卡片网格
         GridView {
@@ -1998,7 +2140,8 @@ Item {
             // 卡片从不会因详情开关而重排（跳行问题的根源被彻底移除）。
             anchors.right: parent.right
             anchors.rightMargin: page.detailW + 12
-            anchors.top: statLine.bottom
+            // 选「重复替换」时上方多一块冲突明细，网格要跟着往下让
+            anchors.top: dupPanel.visible ? dupPanel.bottom : statLine.bottom
             anchors.topMargin: 8
             anchors.bottom: batchBar.top
             anchors.bottomMargin: batchBar.height > 1 ? 10 : 0

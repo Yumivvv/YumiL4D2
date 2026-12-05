@@ -122,27 +122,28 @@ def main() -> int:
             log("mods filter popup, local =", core.mods.localCount,
                 "hidden =", core.mods.hiddenCount)
         elif MODE == "mods-cat":
-            # 选中某个大类，看侧栏的二级标签（具体实体名）
-            # 第三个参数指定大类：survivor / weapon / item
+            # 选中某个分类，看侧栏选中态（旧名保留：曾经用来截二级标签）
+            # 第三个参数指定分类：survivor / weapon / item / 自建分类 key
             win.setProperty("section", 1)
             core.mods.scan()
             wait_ms(1600)
             cat = EXTRA or "survivor"
             core.mods.setCategory(cat)
             wait_ms(600)
-            log("mods category =", cat,
-                "tags =", [(r["tag"], r["count"])
-                           for r in core.mods.catTags[:10]])
-            # 诊断：标签栏到底有没有创建、几何多少
-            from PySide6.QtCore import QObject
-            bar = win.findChild(QObject, "modCatTagBar")
-            if bar is None:
-                log("  TagBar: 找不到对象")
-            else:
-                log(f"  TagBar: visible={bar.property('visible')} "
-                    f"x={bar.property('x')} y={bar.property('y')} "
-                    f"w={bar.property('width')} h={bar.property('height')}")
-                log(f"  qCatTags={len(core.mods.catTags)} qCategory={cat!r}")
+            log("mods category =", cat, "count =", core.mods.totalCount)
+        elif MODE == "mods-dup":
+            # 状态选「重复替换」，看冲突明细面板
+            win.setProperty("section", 1)
+            core.mods.scan()
+            wait_ms(1600)
+            core.mods.setStatusFilter(7)
+            wait_ms(600)
+            groups = core.mods.duplicateGroups
+            alln = (core.mods.statusCounts or {}).get("all", 0)
+            log("duplicate groups =", len(groups),
+                "shown =", core.mods.totalCount, "/ all =", alln)
+            for g in groups[:5]:
+                log(f"   [{g['tag']}] {g['count']} 个")
         elif MODE == "mods-sort":
             win.setProperty("section", 1)
             core.mods.scan()

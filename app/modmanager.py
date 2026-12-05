@@ -561,7 +561,101 @@ class ModManager(QObject):
             "local": len(items) - workshop,
             "favorite": fav,
             "updatable": upd,
+            # 「重复」的条数 = 参与冲突的 MOD 数（不是冲突组数）
+            "duplicate": len(self._duplicate_paths()),
         }
+
+    # ---------------------------------------------------------- 重复检测
+    #
+    # ★ 用户要的：「查看重复 MOD 的功能，比如两个都是一个枪一个角色什么的，
+    #   除了地图脚本 HUD、L4N 等等这种不用重复的以外」。
+    #
+    # 判据：**两个 MOD 替换了同一个具体实体**（同一把枪 / 同一个角色 / 同一件物品）。
+    #   · 只有 survivor / weapon / item 三类参与 —— 地图、脚本、HUD、L4N、
+    #     音效、动作这些**本来就可以共存**（几张地图一起装没问题），
+    #     把它们算成「重复」是噪音。
+    #   · 实体名来自 `catTags`（实体级识别出来的具体名字），
+    #     比如「武士刀」「Coach」「M16 突击步枪」。
+    #
+    # 为什么这算「重复」：L4D2 里同一个 `models/weapons/w_katana.mdl` 只会加载
+    # 一份 —— 装了两个替换武士刀的 MOD，实际生效的是 addonlist.txt 里
+    # 排序靠后的那个，另一个白装了。这才是用户真正想找出来的东西。
+
+    #: 参与重复检测的分类（其余分类可以共存，不参与）
+    DUP_CATEGORIES = ("survivor", "weapon", "item")
+
+    def _duplicate_groups(self) -> dict[str, list[dict]]:
+        """{实体名: [MOD, …]}，只保留**被 2 个以上 MOD 替换**的实体。
+
+        ★ 同一个 MOD 可能同时替换几个东西（「板球棒、棒球棍」），
+          它会出现在多个实体的列表里 —— 这是对的，因为任何一个冲突都算冲突。
+        """
+        items = self._all_local + self._all_workshop
+        tally: dict[str, list[dict]] = {}
+        for m in items:
+            if str(m.get("category") or "") not in self.DUP_CATEGORIES:
+                continue
+            for t in (m.get("catTags") or []):
+                name = str(t or "").strip()
+                if name:
+                    tally.setdefault(name, []).append(m)
+        return {k: v for k, v in tally.items() if len(v) > 1}
+
+    def _duplicate_paths(self) -> set[str]:
+        """参与冲突的 MOD 路径集合（用 normcase 便于比较）。
+
+        ★ 带一层进程内缓存：`_match()` 会对**每个 MOD** 调一次，
+          而 `_duplicate_groups()` 本身要遍历全部 MOD。不缓存的话
+          筛一次就是 O(N²)（101 个 MOD → 一万次遍历）。
+          缓存在 `_apply_filter` / `modsChanged` 时失效。
+        """
+        cache = getattr(self, "_dup_cache", None)
+        if cache is not None:
+            return cache
+        out: set[str] = set()
+        for mods in self._duplicate_groups().values():
+            for m in mods:
+                p = os.path.normcase(str(m.get("path") or ""))
+                if p:
+                    out.add(p)
+        self._dup_cache = out
+        return out
+
+    @Property("QVariantList", notify=modsChanged)
+    def duplicateGroups(self) -> list:
+        """重复明细，给界面显示「哪几把枪/哪几个人物被重复替换」。
+
+             [{tag: "武士刀", count: 4,
+               mods: [{name, path, enabled, workshopId, importText}, …]}, …]
+
+        ★ 按「冲突个数」从多到少排 —— 同一个实体被 4 个 MOD 抢的情况
+          比 2 个的更要紧，让用户先看到。
+
+        ★ 只统计 `DUP_CATEGORIES` 里的分类，理由见上面那段注释。
+        """
+        groups = self._duplicate_groups()
+        out = []
+        for tag, mods in groups.items():
+            rows = []
+            for m in mods:
+                rows.append({
+                    "name": str(m.get("title") or m.get("name") or ""),
+                    "path": str(m.get("path") or ""),
+                    "enabled": bool(m.get("enabled", True)),
+                    "workshopId": str(m.get("workshopId") or ""),
+                    "importText": str(m.get("importText") or ""),
+                })
+            # 启用的排前面（用户更该关心「现在生效的是哪几个」）
+            rows.sort(key=lambda r: (not r["enabled"], r["name"]))
+            out.append({"tag": tag, "count": len(rows), "mods": rows})
+        out.sort(key=lambda g: (-g["count"], g["tag"]))
+        return out
+
+    @Property(int, notify=modsChanged)
+    def duplicateCount(self) -> int:
+        """有多少个实体被重复替换（= 界面上的「N 处重复」）。"""
+        return len(self._duplicate_groups())
+
 
     def _category_label(self, key: str) -> str:
         """分类 key → 显示名。内置分类查表，自建分类查用户起的名字。
@@ -1300,8 +1394,14 @@ class ModManager(QObject):
 
     @Slot(int)
     def setStatusFilter(self, mode: int) -> None:
-        """侧边栏「状态」：0=全部 1=已启用 2=未启用 3=创意工坊 4=我的收藏 5=可更新 6=本地"""
-        mode = mode if mode in (0, 1, 2, 3, 4, 5, 6) else 0
+        """侧边栏「状态」：0=全部 1=已启用 2=未启用 3=创意工坊 4=我的收藏
+        5=可更新 6=本地 7=重复。
+
+        ★ 7（重复）**故意不进 config 的记忆**（见 `_remember_filters` 里的
+          白名单）：它是个「查问题时临时看一次」的视图，
+          跨会话还停在「重复」会让用户下次进来以为 MOD 少了一半。
+        """
+        mode = mode if mode in (0, 1, 2, 3, 4, 5, 6, 7) else 0
         if mode == self._status_filter:
             return
         self._status_filter = mode
@@ -1612,6 +1712,11 @@ class ModManager(QObject):
             return False
         if sf == 6 and m.get("inWorkshopDir"):
             return False
+        # 7 = 「重复」：只看参与实体冲突的 MOD
+        if sf == 7:
+            key = os.path.normcase(str(m.get("path") or ""))
+            if key not in self._duplicate_paths():
+                return False
         # 侧边栏「分类」
         if self._category and (m.get("category") or "other") != self._category:
             return False
@@ -1623,6 +1728,9 @@ class ModManager(QObject):
     def _apply_filter(self) -> None:
         if self._closing:
             return
+        # 重复检测的缓存必须在这里清掉：MOD 的启用/禁用、删除、改名
+        # 都会走到 `_apply_filter`，缓存留着就会拿到过期的冲突集合。
+        self._dup_cache = None
         any_filter = bool(self._filter or self._min_mb or self._max_mb
                           or self._status_filter or self._category
                           or self.hasImportFilter)
