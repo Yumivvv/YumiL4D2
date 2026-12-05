@@ -73,6 +73,11 @@ Item {
     readonly property int qStatusFilter: mgr ? mgr.statusFilter : 0
     // 重复替换明细：[{tag, count, mods:[{name,enabled,…}]}]
     readonly property var qDupGroups: mgr ? mgr.duplicateGroups : []
+    // 侧栏「已重复」下直接列的具体项：[{tag, label:"重复Tank", count, active}]
+    readonly property var qDupSideItems: mgr ? mgr.dupSideItems : []
+    // 当前大类下可展开的具体项（按分组）：
+    //   [{group: "手枪", items: [{tag:"9mm 手枪", count:2}, …]}, …]
+    readonly property var qCatSideItems: mgr ? mgr.catSideItems : []
     readonly property string qCategory: mgr ? mgr.categoryFilter : ""
     // 当前选中分类的**显示名**（空分类的空状态提示要用它）。
     // ★ 不能在 QML 里按 key 反查 `M.CATEGORY_LABELS`（那是 Python 的），
@@ -881,8 +886,15 @@ Item {
         Flickable {
             id: sideFlick
             objectName: "modSideFlick"
-            anchors.fill: parent
+            // ★ 不能 `anchors.fill: parent` —— 那样会盖住底部的 sideFoot
+            //   （创意工坊MOD / 本地MOD 那两行），实测截图里它们被分类项压着。
+            //   缩到 sideFoot 上方。
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: sideFoot.top
             anchors.margins: 10
+            anchors.bottomMargin: 4
             contentWidth: width
             contentHeight: sideCol.height
             clip: true
@@ -929,10 +941,10 @@ Item {
                         { key: 6, label: "本地", count: page.qStatus.local || 0 },
                         { key: 4, label: "我的收藏", count: page.qStatus.favorite || 0 },
                         { key: 5, label: "可更新", count: page.qStatus.updatable || 0 },
-                        // ★ 重复：装了多个替换同一把枪/同一个角色的 MOD。
+                        // ★ 已重复：装了多个替换同一把枪/同一个角色的 MOD。
                         //   0 个时也显示（灰着），让用户知道「有这么个检查」
                         //   而不是「列表里没有 = 这功能不存在」。
-                        { key: 7, label: "重复替换", count: page.qStatus.duplicate || 0 }
+                        { key: 7, label: "已重复", count: page.qStatus.duplicate || 0 }
                     ]
                     delegate: Rectangle {
                         required property var modelData
@@ -984,6 +996,116 @@ Item {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: page.mgr.setStatusFilter(modelData.key)
+                        }
+                    }
+                }
+
+                // ---- 「已重复」的子项（用户要求：侧栏里直接列出「重复Tank」这些）
+                //
+                // ★ 只在选了「已重复」时展开。平时收起 —— 16 个子项一直挂着
+                //   会把侧栏撑得很长，而它们只在查重复时才有用。
+                //
+                // ★ 左键 = 快速筛选（只看抢 Tank 的那几个 MOD）
+                //   右键 = 选中这一组的所有 MOD（直接去批量禁用/删除）
+                //   —— 用户原话：「右键在已重复选择模组，可以快速筛选重复内容MOD」
+                //
+                // ★ 最多显示 8 项、超出内部滚动：子项多达 16 个，
+                //   全铺开会把下面的「分类」整块挤出可视区（实测截图里
+                //   「全部分类」被顶到底部压着）。限高后用滚轮看剩下的。
+                Item {
+                    width: sideCol.width
+                    visible: page.qStatusFilter === 7 && page.qDupSideItems.length > 0
+                    readonly property int maxRows: 8
+                    height: visible ? Math.min(page.qDupSideItems.length, maxRows) * 24 : 0
+
+                    Flickable {
+                        id: dupSideFlick
+                        anchors.fill: parent
+                        contentWidth: width
+                        contentHeight: dupSideCol.height
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+
+                        Column {
+                            id: dupSideCol
+                            width: dupSideFlick.width
+                            spacing: 0
+
+                            Repeater {
+                                model: page.qStatusFilter === 7 ? page.qDupSideItems : []
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    width: dupSideCol.width
+                                    height: 24
+                                    radius: Theme.radiusXS
+                                    readonly property bool on:
+                                        String(page.mgr ? page.mgr.dupTag : "") ===
+                                        String(modelData.tag)
+                                    color: on
+                                           ? Qt.rgba(Theme.accent.r, Theme.accent.g,
+                                                     Theme.accent.b, 0.12)
+                                           : (subMa.containsMouse ? Theme.scrim(0.05)
+                                                                  : "transparent")
+                                    Behavior on color {
+                                        ColorAnimation { duration: 90 }
+                                    }
+
+                                    // 缩进一级，表示它是「已重复」的子项
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 22
+                                        anchors.right: subCount.left
+                                        anchors.rightMargin: 6
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: modelData.label
+                                        elide: Text.ElideRight
+                                        color: parent.on ? Theme.accent : Theme.textDim
+                                        font.family: Theme.uiFont
+                                        font.pixelSize: 11
+                                    }
+                                    // ★ 只有「已重复」的子项显示个数（用户明确要求）
+                                    Text {
+                                        id: subCount
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: modelData.count
+                                        color: parent.on ? Theme.accent : Theme.textMute
+                                        font.family: Theme.monoFont
+                                        font.pixelSize: 9
+                                    }
+                                    MouseArea {
+                                        id: subMa
+                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: function (m) {
+                                            if (m.button === Qt.RightButton) {
+                                                // 右键：选中这一组的全部 MOD
+                                                page.mgr.selectDuplicateGroup(
+                                                    String(modelData.tag));
+                                            } else {
+                                                // 左键：只看这几条
+                                                page.mgr.setDupFilter(
+                                                    String(modelData.tag));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 滚轮：子项超过 8 个时能滚
+                    WheelHandler {
+                        target: null
+                        onWheel: function (ev) {
+                            var max = Math.max(0, dupSideFlick.contentHeight
+                                                   - dupSideFlick.height);
+                            dupSideFlick.contentY = Math.max(
+                                0, Math.min(max,
+                                            dupSideFlick.contentY - ev.angleDelta.y / 2));
                         }
                     }
                 }
@@ -1079,74 +1201,189 @@ Item {
 
                         Repeater {
                             model: modelData.items
-                            delegate: Rectangle {
+                            delegate: Item {
+                                id: catWrap
                                 required property var modelData
                                 width: sideCol.width
-                                height: 28
-                                radius: Theme.radiusXS
                                 readonly property bool on:
                                     page.qCategory === String(modelData.key)
                                 // 自建分类的 key 一律 u_ 开头
                                 readonly property bool custom:
                                     String(modelData.key || "").indexOf("u_") === 0
-                                color: on
-                                       ? Qt.rgba(Theme.accent.r, Theme.accent.g,
-                                                 Theme.accent.b, 0.14)
-                                       : (chipMa.containsMouse
-                                          ? Theme.scrim(0.055) : "transparent")
-                                Behavior on color {
-                                    ColorAnimation { duration: 90 }
+                                // 选中这个大类时才展开具体项
+                                readonly property bool expanded: on
+                                height: 28 + (expanded ? subCol.childrenRect.height + 2 : 0)
+
+                                // ---- 分类行本体
+                                Rectangle {
+                                    id: catRow
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    height: 28
+                                    radius: Theme.radiusXS
+                                    color: catWrap.on
+                                           ? Qt.rgba(Theme.accent.r, Theme.accent.g,
+                                                     Theme.accent.b, 0.14)
+                                           : (chipMa.containsMouse
+                                              ? Theme.scrim(0.055) : "transparent")
+                                    Behavior on color {
+                                        ColorAnimation { duration: 90 }
+                                    }
+
+                                    Rectangle {
+                                        width: 2
+                                        height: 14
+                                        radius: 1
+                                        x: 1
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: catWrap.on
+                                        color: Theme.accent
+                                    }
+                                    Text {
+                                        // 「其他」组缩进一点，和 main 组（人物/武器/物品）
+                                        // 拉开层级 —— 工坊那边也是靠缩进表示从属关系
+                                        anchors.left: parent.left
+                                        anchors.leftMargin:
+                                            catWrap.modelData.nested ? 20 : 12
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: catWrap.modelData.label
+                                        elide: Text.ElideRight
+                                        color: catWrap.on ? Theme.text : Theme.textDim
+                                        font.family: Theme.uiFont
+                                        font.pixelSize: 12
+                                        font.weight: catWrap.on ? Font.DemiBold
+                                                                : Font.Normal
+                                    }
+                                    MouseArea {
+                                        id: chipMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        // ★ 右键 = 管理这个分类（改名/删除）。
+                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: function (m) {
+                                            if (m.button === Qt.RightButton)
+                                                page.openCategoryManager(
+                                                    String(catWrap.modelData.key));
+                                            else
+                                                page.mgr.setCategory(
+                                                    String(catWrap.modelData.key));
+                                        }
+                                    }
                                 }
 
-                                Rectangle {
-                                    width: 2
-                                    height: 14
-                                    radius: 1
-                                    x: 1
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    visible: parent.on
-                                    color: Theme.accent
-                                }
-                                Text {
-                                    // 「其他」组缩进一点，和 main 组（人物/武器/物品）
-                                    // 拉开层级 —— 工坊那边也是靠缩进表示从属关系
+                                // ============ 大类展开的具体项 ============
+                                //
+                                // ★ 用户要求：「其他的分类（所有人物、所有武器、
+                                //   所有物品）也添加上已重复那种能筛出的内容，
+                                //   比如 M16，燃烧瓶等等」。
+                                //
+                                //   只在**选中这个大类**时展开（没选中的分类挂着
+                                //   几十个子项会把侧栏撑爆）。数据是后端算好的
+                                //   `catSideItems`，已经按分组排好
+                                //   （幸存者/特感、手枪/步枪/近战…）。
+                                Column {
+                                    id: subCol
                                     anchors.left: parent.left
-                                    anchors.leftMargin: modelData.nested ? 20 : 12
                                     anchors.right: parent.right
-                                    anchors.rightMargin: 8
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: modelData.label
-                                    elide: Text.ElideRight
-                                    color: parent.on ? Theme.text : Theme.textDim
-                                    font.family: Theme.uiFont
-                                    font.pixelSize: 12
-                                    font.weight: parent.on ? Font.DemiBold
-                                                           : Font.Normal
-                                }
-                                MouseArea {
-                                    id: chipMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    // ★ 右键 = 管理这个分类（改名/删除）。
-                                    //   原先是悬停出现「⋯」按钮，但那个交互当年
-                                    //   踩过 hover 自锁的坑；而且工坊的分类行本来
-                                    //   就干干净净没有按钮，右键更贴合这套样式。
-                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: function (m) {
-                                        if (m.button === Qt.RightButton)
-                                            page.openCategoryManager(
-                                                String(modelData.key));
-                                        else
-                                            page.mgr.setCategory(
-                                                String(modelData.key));
+                                    anchors.top: catRow.bottom
+                                    anchors.topMargin: 2
+                                    spacing: 1
+                                    visible: catWrap.expanded
+                                    // ★ 不要写 `height: visible ? implicitHeight : 0`
+                                    //   —— Column.height 绑 implicitHeight 会
+                                    //   "Binding loop detected for property height"。
+                                    //   父项要高度就用 childrenRect.height。
+
+                                    Repeater {
+                                        model: catWrap.expanded
+                                               ? page.qCatSideItems : []
+                                        delegate: Column {
+                                            required property var modelData
+                                            width: subCol.width
+                                            spacing: 1
+
+                                            // 分组标题（幸存者 / 手枪 / 近战 …）
+                                            Text {
+                                                leftPadding: 26
+                                                topPadding: 3
+                                                bottomPadding: 1
+                                                text: modelData.group
+                                                color: Theme.textMute
+                                                font.family: Theme.uiFont
+                                                font.pixelSize: 9
+                                                font.letterSpacing: 0.4
+                                            }
+
+                                            Repeater {
+                                                model: modelData.items
+                                                delegate: Rectangle {
+                                                    required property var modelData
+                                                    width: subCol.width
+                                                    height: 22
+                                                    radius: Theme.radiusXS
+                                                    readonly property bool on:
+                                                        String(page.mgr
+                                                               ? page.mgr.dupTag : "")
+                                                        === String(modelData.tag)
+                                                    color: on
+                                                           ? Qt.rgba(Theme.accent.r,
+                                                                     Theme.accent.g,
+                                                                     Theme.accent.b,
+                                                                     0.12)
+                                                           : (s2Ma.containsMouse
+                                                              ? Theme.scrim(0.05)
+                                                              : "transparent")
+
+                                                    Text {
+                                                        anchors.left: parent.left
+                                                        anchors.leftMargin: 26
+                                                        anchors.right: s2Count.left
+                                                        anchors.rightMargin: 6
+                                                        anchors.verticalCenter:
+                                                            parent.verticalCenter
+                                                        text: modelData.label
+                                                        elide: Text.ElideRight
+                                                        color: parent.on
+                                                               ? Theme.accent
+                                                               : Theme.textDim
+                                                        font.family: Theme.uiFont
+                                                        font.pixelSize: 11
+                                                    }
+                                                    Text {
+                                                        id: s2Count
+                                                        anchors.right: parent.right
+                                                        anchors.rightMargin: 10
+                                                        anchors.verticalCenter:
+                                                            parent.verticalCenter
+                                                        text: modelData.count
+                                                        color: parent.on
+                                                               ? Theme.accent
+                                                               : Theme.textMute
+                                                        font.family: Theme.monoFont
+                                                        font.pixelSize: 9
+                                                    }
+                                                    MouseArea {
+                                                        id: s2Ma
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape:
+                                                            Qt.PointingHandCursor
+                                                        onClicked: page.mgr.setDupFilter(
+                                                            String(modelData.tag))
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-
                 // 「＋ 管理分类」：合并了原来的「新建」按钮行和每个分类的「⋯」。
                 // 点一次打开管理弹窗（弹窗里能新建、也能改/删自建分类）。
                 Item { width: 1; height: 4 }
@@ -1995,171 +2232,7 @@ Item {
             }
         }
 
-        // ---- 「重复替换」明细
-        //
-        // 只在侧栏选了「重复替换」（statusFilter=7）时出现。
-        //
-        // ★ 为什么要有这块：卡片本身只能告诉你「这个 MOD 换了 M16」，
-        //   看不出「还有谁也换了 M16」。而 L4D2 里同一个模型只会加载一份，
-        //   装了两个替换武士刀的 MOD，实际生效的是 addonlist 里靠后的那个，
-        //   另一个白装了 —— 这对用户是个真实损失，必须能一眼看清「谁和谁抢」。
-        //
-        // ★ 这里只**列出冲突关系**，不替用户做选择（不禁用、不删除）：
-        //   到底留哪个是他的审美判断，程序不该猜。
-        Rectangle {
-            id: dupPanel
-            objectName: "modDupPanel"
-            visible: page.qStatusFilter === 7 && page.qDupGroups.length > 0
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.rightMargin: page.detailW + 12
-            anchors.top: statLine.bottom
-            anchors.topMargin: 6
-            // 最多显示 3 组，多了滚动，别把卡片区挤没
-            readonly property int maxRows: 3
-            height: visible ? Math.min(dupCol.height, 34 * maxRows) + 12 : 0
-            radius: Theme.radiusXS
-            color: Qt.rgba(0.98, 0.65, 0.25, 0.06)
-            border.width: 1
-            border.color: Qt.rgba(0.98, 0.65, 0.25, 0.22)
 
-            Flickable {
-                id: dupFlick
-                anchors.fill: parent
-                anchors.margins: 6
-                contentWidth: width
-                contentHeight: dupCol.height
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-
-                Column {
-                    id: dupCol
-                    width: dupFlick.width
-                    spacing: 4
-
-                    Repeater {
-                        model: page.qDupGroups
-                        delegate: Item {
-                            required property var modelData
-                            width: dupCol.width
-                            height: 30
-
-                            // 整行可点：点了就把这一组的相关 MOD 选中，
-                            // 用户不用自己在 33 个卡片里找「哪几个是抢武士刀的」。
-                            Rectangle {
-                                anchors.fill: parent
-                                radius: 4
-                                color: dupRowMa.containsMouse
-                                       ? Theme.scrim(0.06) : "transparent"
-                            }
-
-                            Text {
-                                id: dupTag
-                                width: 96
-                                height: parent.height
-                                verticalAlignment: Text.AlignVCenter
-                                text: modelData.tag
-                                elide: Text.ElideRight
-                                color: Theme.text
-                                font.family: Theme.uiFont
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
-                                leftPadding: 4
-                            }
-                            Text {
-                                anchors.left: dupTag.right
-                                anchors.leftMargin: 6
-                                anchors.verticalCenter: parent.verticalCenter
-                                // 右边要给「N 个抢」和复制按钮留位置
-                                width: parent.width - dupTag.width - 88
-                                text: {
-                                    var names = [];
-                                    for (var i = 0; i < modelData.mods.length; ++i) {
-                                        var m = modelData.mods[i];
-                                        names.push((m.enabled ? "" : "○")
-                                                   + String(m.name || "").trim());
-                                    }
-                                    return names.join("  ×  ");
-                                }
-                                elide: Text.ElideRight
-                                color: Theme.textDim
-                                font.family: Theme.uiFont
-                                font.pixelSize: 10
-                            }
-                            Text {
-                                anchors.right: parent.right
-                                anchors.rightMargin: 26
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: modelData.count + " 个抢"
-                                color: Qt.rgba(0.98, 0.65, 0.25, 1.0)
-                                font.family: Theme.monoFont
-                                font.pixelSize: 9
-                            }
-
-                            // 点一行 = **选中**这一组的相关 MOD（用户要求）。
-                            // 之后可以直接「批量禁用 / 删除」处理掉多余的。
-                            // 右侧那个小按钮才是「复制清单」。
-                            MouseArea {
-                                id: dupRowMa
-                                anchors.fill: parent
-                                anchors.rightMargin: 26
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: page.mgr.selectDuplicateGroup(
-                                    String(modelData.tag))
-                            }
-
-                            // 复制清单（不想选中、只想记下来时用）
-                            Rectangle {
-                                anchors.right: parent.right
-                                anchors.rightMargin: 2
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 22
-                                height: 22
-                                radius: 4
-                                color: dupCopyMa.containsMouse
-                                       ? Theme.scrim(0.10) : "transparent"
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "\uE8C8"      // Copy
-                                    font.family: Theme.iconFont
-                                    font.pixelSize: 10
-                                    color: dupCopyMa.containsMouse
-                                           ? Theme.accent : Theme.textMute
-                                }
-                                MouseArea {
-                                    id: dupCopyMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        var lines = ["【" + modelData.tag + "】被 "
-                                                     + modelData.count + " 个 MOD 替换："];
-                                        for (var i = 0; i < modelData.mods.length; ++i) {
-                                            var m = modelData.mods[i];
-                                            lines.push("  " + (m.enabled ? "[启用]"
-                                                                         : "[禁用]")
-                                                       + " " + m.name);
-                                        }
-                                        core.copyText(lines.join("\n"));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 滚轮：冲突多时能上下滚（同屏只放 3 组）
-            WheelHandler {
-                target: null
-                onWheel: function (ev) {
-                    var max = Math.max(0, dupFlick.contentHeight - dupFlick.height);
-                    dupFlick.contentY = Math.max(
-                        0, Math.min(max, dupFlick.contentY - ev.angleDelta.y / 2));
-                }
-            }
-        }
 
         // ---- 卡片网格
         GridView {
@@ -2169,8 +2242,7 @@ Item {
             // 卡片从不会因详情开关而重排（跳行问题的根源被彻底移除）。
             anchors.right: parent.right
             anchors.rightMargin: page.detailW + 12
-            // 选「重复替换」时上方多一块冲突明细，网格要跟着往下让
-            anchors.top: dupPanel.visible ? dupPanel.bottom : statLine.bottom
+            anchors.top: statLine.bottom
             anchors.topMargin: 8
             anchors.bottom: batchBar.top
             anchors.bottomMargin: batchBar.height > 1 ? 10 : 0
@@ -2496,7 +2568,12 @@ Item {
                     anchors.rightMargin: 7
                     anchors.topMargin: 2
                     height: visible ? 15 : 0
-                    visible: String(card.dupText || "") !== ""
+                    // ★ 用户要求：「重复的只在已重复里面显示 xx ×2 ×3，
+                    //   并不会其他正常看 mod 的时候也显示」。
+                    //   所以角标只在 statusFilter=7（已重复）时出现，
+                    //   平时浏览 MOD 列表时干干净净。
+                    visible: page.qStatusFilter === 7
+                             && String(card.dupText || "") !== ""
                     radius: 3
                     color: Qt.rgba(0.98, 0.65, 0.25, dupMa.containsMouse
                                           ? 0.20 : 0.13)

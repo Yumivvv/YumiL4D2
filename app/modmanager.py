@@ -229,6 +229,8 @@ class ModManager(QObject):
         self._status_filter = 0  # 0=全部 1=已启用 2=未启用 3=创意工坊 4=我的收藏 5=可更新
         self._sort_mode = 0      # 0=默认 1=优先看启用 2=优先看禁用 3=优先看收藏 4=字母排序 5=最近导入
         self._category = ""      # "" = 全部分类
+        # 侧栏「已重复」下再按具体项筛（"Tank" / "武士刀"/ …）。空 = 不筛
+        self._cat_tag = ""
         # 按「导入日期」筛选：
         #   _import_days > 0 表示「最近 N 天」（快捷档：1/7/30/180）
         #   _import_from / _import_to 是自定义区间（"YYYY-MM-DD"，空串=不限）
@@ -657,6 +659,133 @@ class ModManager(QObject):
     def duplicateCount(self) -> int:
         """有多少个实体被重复替换（= 界面上的「N 处重复」）。"""
         return len(self._duplicate_groups())
+
+    @Property("QVariantList", notify=modsChanged)
+    def dupSideItems(self) -> list:
+        """侧栏「已重复」下面直接列出来的具体项。
+
+             [{tag: "Tank", label: "重复Tank", count: 2,
+               enabledCount: 2, active: false}, …]
+
+        ★ 用户要的：「只有已重复会显示有几个重复，比如 Tank，那么就会显示
+          重复Tank」。所以 label 是「重复」+ 实体名，count 是**有几个 MOD
+          替换了它**（不是冲突组数）。
+
+        ★ 顺序：冲突多的在前（「武士刀 ×4」比「Tank ×2」更该先看到），
+          数量相同按名字排，保证每次刷新顺序稳定（不然列表会跳）。
+
+        ★ `active` 用来标出「当前正按这一项筛」—— 侧栏要和卡片区一致。
+        """
+        groups = self._duplicate_groups()
+        out = []
+        for tag, mods in groups.items():
+            enabled = sum(1 for m in mods if m.get("enabled", True))
+            out.append({
+                "tag": tag,
+                "label": "重复" + tag,
+                "count": len(mods),
+                "enabledCount": enabled,
+                "active": tag == self._cat_tag,
+            })
+        out.sort(key=lambda r: (-r["count"], r["tag"]))
+        return out
+
+    @Slot(str)
+    def setDupFilter(self, tag: str) -> None:
+        """侧栏点某个具体项 → 只看替换了它的那些 MOD。
+
+        两处入口共用：
+          · 「已重复」下的「重复Tank」→ 连带切到 statusFilter=7
+          · 「所有武器」下的「M16 突击步枪」→ **不动**当前大类
+
+        ★ 点同一项再点一次 = 取消（符合「点击切换」的直觉）。
+        """
+        value = str(tag or "").strip()
+        was_dup_entry = self._status_filter == 7
+        self._cat_tag = "" if value == self._cat_tag else value
+        # 只有从「已重复」进来的才需要保证 statusFilter=7；
+        # 从大类里点的时候必须保持用户选的那个大类，否则列表会突然变成
+        # 「全部已重复项」，用户会以为点错了。
+        if self._cat_tag and was_dup_entry and self._status_filter != 7:
+            self._status_filter = 7
+        self._apply_filter()
+        self._remember_filters()
+        self.statusChanged.emit()
+        if self._cat_tag:
+            n = sum(1 for m in (self._all_local + self._all_workshop)
+                    if self._cat_tag in (m.get("catTags") or []))
+            self._set_status(f"「{self._cat_tag}」：{n} 个 MOD")
+
+    @Property(str, notify=statusChanged)
+    def dupTag(self) -> str:
+        """当前按哪个重复项筛（空 = 不按单项筛）。"""
+        return self._cat_tag
+
+    @Property(bool, notify=statusChanged)
+    def dupEntry(self) -> bool:
+        """当前是不是从「已重复」入口进来的。
+
+        ★ `setDupFilter` 被两个入口共用 ——
+          「已重复」下的项要连带切到 statusFilter=7；
+          「所有武器」下的项**不能切**（切了用户就看不见自己选的分类了）。
+        """
+        return self._status_filter == 7
+
+    @Property("QVariantList", notify=statusChanged)
+    def catSideItems(self) -> list:
+        """当前大类下可展开的具体项，**按分组**返回：
+
+            [{group: "幸存者", items: [{tag, label, count, active}, …]}, …]
+
+        ★ 用户要求（第二次扩展）：「其他的分类（所有人物、所有武器、
+          所有物品）也添加上已重复那种能筛出的内容，比如 M16，燃烧瓶等等」。
+
+          这是 v1.0.3 中间删掉的「二级标签」的**另一种形态**：
+            当时 → 卡片区上方一整条横向滚动的胶囊带（嫌挤，删了）
+            现在 → 侧栏里展开成文字行，和「已重复」的子项同一个样式
+
+        ★ 只在 survivor / weapon / item 三类有；其余分类（地图/脚本/HUD/
+          L4N/音效/动作）返回空 —— 它们没有「具体型号」这个概念，
+          重复检测也把它们排除了，这里保持一致。
+
+        ★ 只列**真实出现过**的名字，0 个的不显示。
+
+        ★ notify 必须是 **statusChanged**：切换大类只发 statusChanged，
+          不发 modsChanged（那会重建整个列表）。挂错了就是「点了没反应」。
+        """
+        cat = self._category
+        if cat not in self.DUP_CATEGORIES:
+            return []
+        tally: dict[str, int] = {}
+        for m in (self._all_local + self._all_workshop):
+            if str(m.get("category") or "") != cat:
+                continue
+            for t in (m.get("catTags") or []):
+                name = str(t or "").strip()
+                if name:
+                    tally[name] = tally.get(name, 0) + 1
+        if not tally:
+            return []
+
+        order = [g for g, _n in ED.TAG_GROUPS.get(cat, [])]
+        buckets: dict[str, list] = {}
+        for name, n in tally.items():
+            g = ED.tag_group(cat, name)
+            buckets.setdefault(g, []).append({
+                "tag": name, "label": name, "count": n,
+                "active": name == self._cat_tag,
+            })
+        out = []
+        for g in order:
+            items = buckets.pop(g, None)
+            if items:
+                items.sort(key=lambda r: (-r["count"], r["tag"]))
+                out.append({"group": g, "items": items})
+        for g, items in sorted(buckets.items()):
+            items.sort(key=lambda r: (-r["count"], r["tag"]))
+            out.append({"group": g, "items": items})
+        return out
+
 
 
     def _category_label(self, key: str) -> str:
@@ -1407,6 +1536,9 @@ class ModManager(QObject):
         if mode == self._status_filter:
             return
         self._status_filter = mode
+        # ★ 切状态时清掉「已重复」的单项筛选：留着的话点「全部模组」
+        #   还会被 `_dup_tag` 挡着，看起来像「点了没反应」。
+        self._cat_tag = ""
         self._apply_filter()
         self._remember_filters()
         self.statusChanged.emit()
@@ -1663,7 +1795,7 @@ class ModManager(QObject):
         had_import = self.hasImportFilter
         # 排序也要算进「有没有东西可重置」，否则「只改了排序」时点重置会直接 return
         if not (self._filter or self._min_mb or self._max_mb
-                or self._status_filter or self._category
+                or self._status_filter or self._category or self._cat_tag
                 or had_import
                 or self._sort_mode):
             return
@@ -1672,6 +1804,7 @@ class ModManager(QObject):
         self._max_mb = 0.0
         self._status_filter = 0
         self._category = ""
+        self._cat_tag = ""
         self._import_days = 0
         self._import_from = ""
         self._import_to = ""
@@ -1714,11 +1847,17 @@ class ModManager(QObject):
             return False
         if sf == 6 and m.get("inWorkshopDir"):
             return False
-        # 7 = 「重复」：只看参与实体冲突的 MOD
+        # 7 = 「已重复」：只看参与实体冲突的 MOD
         if sf == 7:
             key = os.path.normcase(str(m.get("path") or ""))
             if key not in self._duplicate_paths():
                 return False
+        # 侧栏的具体项筛选（点了「重复Tank」或「所有武器」下的「M16 突击步枪」）
+        #
+        # ★ 查 `catTags` 而不是 `dupTags`：大类下的具体项不一定有冲突。
+        #   点「所有武器 → M16」时，只有 1 个 MOD 换 M16 也要能筛出来。
+        if self._cat_tag and self._cat_tag not in (m.get("catTags") or []):
+            return False
         # 侧边栏「分类」
         if self._category and (m.get("category") or "other") != self._category:
             return False
@@ -1784,6 +1923,7 @@ class ModManager(QObject):
         self._annotate_duplicates()
         any_filter = bool(self._filter or self._min_mb or self._max_mb
                           or self._status_filter or self._category
+                          or self._cat_tag
                           or self.hasImportFilter)
         merged: list[dict] = []
         for attr, model in (("_all_local", self._local), ("_all_workshop", self._workshop)):

@@ -265,15 +265,138 @@ def main() -> int:
     check("★ 双换的 MOD 标出两个冲突",
           "武士刀" in text and "M16" in text, text)
 
-    # ---------------------------------------------------- 9. 源码断言
-    print("=== 9. 界面接线 ===")
+    # ------------------------------------------ 10. 侧栏「已重复」的子项
+    print("=== 10. dupSideItems / setDupFilter ===")
+    mgr3 = MM.ModManager()
+    mgr3._all_local = [
+        mk("刀1", "weapon", ["武士刀"]),
+        mk("刀2", "weapon", ["武士刀"]),
+        mk("刀3", "weapon", ["武士刀"]),
+        mk("T1", "survivor", ["Tank"]),
+        mk("T2", "survivor", ["Tank"]),
+        mk("独立", "weapon", ["AK-47 突击步枪"]),
+    ]
+    mgr3._all_workshop = []
+    mgr3._apply_filter()
+
+    items = mgr3.dupSideItems
+    check("子项有 2 个（武士刀 + Tank）", len(items) == 2, len(items))
+    labels = [it["label"] for it in items]
+    check("★ 名字是「重复」+ 实体名", "重复武士刀" in labels and "重复Tank" in labels,
+          labels)
+    check("★ 冲突多的排前面", items[0]["tag"] == "武士刀" and items[0]["count"] == 3,
+          f"{items[0]['tag']}={items[0]['count']}")
+    check("Tank 的 count 是 2",
+          next(it["count"] for it in items if it["tag"] == "Tank") == 2)
+
+    # 左键筛
+    #
+    # ★ 语义变了（用户第二次扩展）：`setDupFilter` 现在被两个入口共用 ——
+    #   「已重复」下的项 和 「所有武器」下的项。所以它**不再无条件**
+    #   切到 statusFilter=7，只有从「已重复」进来时才保证。
+    #   这里先手动进「已重复」，模拟真实路径。
+    mgr3.setStatusFilter(7)
+    mgr3.setDupFilter("Tank")
+    check("切到 Tank 后 dupTag 是 Tank", mgr3.dupTag == "Tank", mgr3.dupTag)
+    check("从「已重复」进来时仍是 statusFilter=7",
+          mgr3.statusFilter == 7, mgr3.statusFilter)
+    check("★ 列表只剩 2 个（抢 Tank 的）", mgr3.allModel.rowCount() == 2,
+          mgr3.allModel.rowCount())
+
+    # 再点一次取消
+    mgr3.setDupFilter("Tank")
+    check("再点一次取消该项", mgr3.dupTag == "", mgr3.dupTag)
+    check("回到「已重复」总览（5 个冲突 MOD）",
+          mgr3.allModel.rowCount() == 5, mgr3.allModel.rowCount())
+
+    # 切状态要清掉
+    mgr3.setDupFilter("Tank")
+    mgr3.setStatusFilter(0)
+    check("★ 切到全部模组时清掉单项筛选", mgr3.dupTag == "", mgr3.dupTag)
+    check("列表恢复成全部 6 个", mgr3.allModel.rowCount() == 6,
+          mgr3.allModel.rowCount())
+
+    # 右键选中
+    mgr3.setStatusFilter(7)
+    r5 = mgr3.selectDuplicateGroup("Tank")
+    check("右键选中 Tank 那组", r5.get("ok") is True and r5.get("count") == 2, r5)
+
+    # ------------------------------------------ 11. 大类下展开具体项
+    print("=== 11. catSideItems：大类下的具体项（按分组）===")
+    mgr4 = MM.ModManager()
+    mgr4._all_local = [
+        mk("枪A", "weapon", ["M16 突击步枪"]),
+        mk("枪B", "weapon", ["M16 突击步枪"]),
+        mk("枪C", "weapon", ["AK-47 突击步枪"]),
+        mk("刀A", "weapon", ["武士刀"]),
+        mk("掷A", "weapon", ["燃烧瓶"]),
+        mk("人A", "survivor", ["Coach"]),
+        mk("人B", "survivor", ["Hunter"]),
+        mk("图A", "map", ["某地图"]),
+    ]
+    mgr4._all_workshop = []
+    mgr4._apply_filter()
+
+    mgr4.setCategory("weapon")
+    groups = mgr4.catSideItems
+    gnames = [g["group"] for g in groups]
+    check("武器下有分组", len(groups) > 0, gnames)
+    check("★ 分到「步枪」组", "步枪" in gnames, gnames)
+    check("分到「近战」组", "近战" in gnames, gnames)
+    check("分到「投掷」组", "投掷" in gnames, gnames)
+
+    all_tags = [i["tag"] for g in groups for i in g["items"]]
+    check("★ 含 M16 突击步枪", "M16 突击步枪" in all_tags, all_tags)
+    check("★ 含 燃烧瓶（用户点名的例子）", "燃烧瓶" in all_tags, all_tags)
+    check("含 武士刀", "武士刀" in all_tags, all_tags)
+
+    # 组内按数量降序
+    for g in groups:
+        cnts = [i["count"] for i in g["items"]]
+        check(f"{g['group']} 组内按数量降序", cnts == sorted(cnts, reverse=True), cnts)
+
+    # 人物
+    mgr4.setCategory("survivor")
+    pgroups = mgr4.catSideItems
+    pnames = [g["group"] for g in pgroups]
+    check("人物下有「幸存者」组", "幸存者" in pnames, pnames)
+    check("人物下有「特殊感染者」组", "特殊感染者" in pnames, pnames)
+
+    # 地图这类不该有具体项
+    mgr4.setCategory("map")
+    check("★ 地图没有具体项（本来就不用区分）", mgr4.catSideItems == [],
+          mgr4.catSideItems)
+
+    # 大类下点具体项：不能把用户踢出自己的分类
+    mgr4.setCategory("weapon")
+    mgr4.setStatusFilter(0)
+    mgr4.setDupFilter("M16 突击步枪")
+    check("★ 点具体项后仍在「所有武器」", mgr4.categoryFilter == "weapon",
+          mgr4.categoryFilter)
+    check("★ 没被强制切到「已重复」", mgr4.statusFilter == 0, mgr4.statusFilter)
+    check("筛出 2 个换 M16 的", mgr4.allModel.rowCount() == 2,
+          mgr4.allModel.rowCount())
+
+    # ---------------------------------------------------- 12. 源码断言
+    print("=== 12. 界面接线 ===")
     qml = open(os.path.join(ROOT, "qml", "components", "ModPanel.qml"),
                encoding="utf-8").read()
-    check("侧栏有「重复替换」入口", 'label: "重复替换"' in qml)
-    check("有冲突明细面板", 'objectName: "modDupPanel"' in qml)
-    check("明细读 duplicateGroups", "duplicateGroups" in qml)
-    check("面板只在重复筛选时显示",
+    # 用户第二次改版：「重复替换」改叫「已重复」，
+    # 且具体项（重复Tank / 重复武士刀）直接列在侧栏里，不再用卡片区上方的面板。
+    check("侧栏叫「已重复」", 'label: "已重复"' in qml)
+    check("旧的「重复替换」已改名", 'label: "重复替换"' not in qml)
+    check("★ 侧栏直接列出子项", "qDupSideItems" in qml)
+    check("子项显示个数", "modelData.count" in qml)
+    check("左键快速筛选", "setDupFilter" in qml)
+    check("右键选中模组", "selectDuplicateGroup" in qml)
+    check("★ 旧的明细面板已移除", 'objectName: "modDupPanel"' not in qml)
+    check("卡片角标还在（标注是什么东西）", 'objectName: "modDupBadge_' in qml)
+    check("子项最多 8 项、超出滚动", "dupSideFlick" in qml)
+    # 用户第二次扩展：大类下也能展开具体项
+    check("★ 大类下展开具体项", "qCatSideItems" in qml)
+    check("★ 角标只在「已重复」里显示",
           "page.qStatusFilter === 7" in qml)
+    check("具体项显示个数", "modelData.count" in qml)
 
     print()
     if FAILS:

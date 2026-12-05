@@ -167,7 +167,11 @@ def main() -> int:
     check("没有 catTag 属性", "def catTag" not in src)
     check("没有 setCatTag 槽", "def setCatTag" not in src)
     check("没有 catTags 属性", "def catTags" not in src)
-    check("没有 _cat_tag 字段", "_cat_tag" not in src)
+    # ★ `_cat_tag` 现在是**别的用途**：侧栏具体项筛选（「重复Tank」/「M16」）。
+    #   当年那次删除是删「二级标签带」那套 UI + 接口，不是禁止这个字段名。
+    #   所以这里改成检查「新用途存在且旧接口不在」。
+    check("★ 具体项筛选字段存在（新用途）", "_cat_tag" in src)
+    check("★ 旧的二级标签接口确实没了", "def catTags" not in src)
 
     qml = open(os.path.join(ROOT, "qml", "components", "ModPanel.qml"),
                encoding="utf-8").read()
