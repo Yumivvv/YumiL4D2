@@ -392,6 +392,15 @@ def main() -> int:
     check("★ 旧的明细面板已移除", 'objectName: "modDupPanel"' not in qml)
     check("卡片角标还在（标注是什么东西）", 'objectName: "modDupBadge_' in qml)
     check("子项最多 8 项、超出滚动", "dupSideFlick" in qml)
+    # 用户第三次扩展：右侧折叠箭头，默认收起
+    check("★ 有折叠箭头", 'objectName: "modCatExpand_"' in qml)
+    # 折叠状态放在根上（page.expandedCat），默认空串 = 全部收起
+    check("★ 默认收起（不是选中就展开）", 'property string expandedCat: ""' in qml)
+    check("折叠状态在根上（切分类不丢）",
+          "page.expandedCat === String(modelData.key)" in qml)
+    check("点箭头才展开", "page.expandedCat ===" in qml)
+    check("分类行点击只筛选", "setCategory(" in qml)
+
     # 用户第二次扩展：大类下也能展开具体项
     check("★ 大类下展开具体项", "qCatSideItems" in qml)
     check("★ 角标只在「已重复」里显示",

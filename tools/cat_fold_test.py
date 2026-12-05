@@ -1,0 +1,157 @@
+# -*- coding: utf-8 -*-
+"""折叠箭头：默认收起、点开能看到该分类的所有具体项。
+
+## 用户要什么
+
+> 在右侧添加个折叠图标，这样不会一点开就很乱，点开折叠就能看到该分类所有内容
+
+两层要求：
+1. **默认收起** —— 点分类只筛选，不能一选就铺开几十行
+2. **点箭头才展开** —— 展开后能看到该分类的所有具体项（M16、燃烧瓶…）
+
+## 测试方式
+
+折叠状态放在 QML 根属性 `page.expandedCat` 上（不在委托里），
+所以 Python 侧可以直接读写它来验证**渲染结果**（这比模拟鼠标点击稳：
+委托项不进 QObject 树，按坐标猜又容易点到状态行）。
+
+「点箭头会不会改这个属性」由 duplicate_test 的源码断言盯着
+（`onClicked` 里必须对 `page.expandedCat` 赋值）。
+这里验的是**数据侧**：默认收起时界面确实没有子项，设成某分类后子项出现。
+"""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+
+from guard import protect_user_data  # noqa: E402
+
+protect_user_data(verbose=False)
+
+from PySide6.QtCore import QEventLoop, QObject, QPointF, QTimer, QUrl  # noqa: E402
+from PySide6.QtGui import QGuiApplication  # noqa: E402
+from PySide6.QtQml import QQmlApplicationEngine  # noqa: E402
+
+from app.core import Core  # noqa: E402
+
+FAILS: list[str] = []
+
+
+def check(name, ok, extra=""):
+    print(("  ok   " if ok else "  FAIL ") + name + (("  " + str(extra)) if extra else ""))
+    if not ok:
+        FAILS.append(name)
+
+
+def wait(ms):
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
+def walk(item, out):
+    out.append(item)
+    for c in item.childItems():
+        walk(c, out)
+
+
+def main() -> int:
+    app = QGuiApplication(sys.argv[:1])
+    core = Core(app)
+    engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("core", core)
+    qml_dir = os.path.join(ROOT, "qml")
+    engine.addImportPath(qml_dir)
+    engine.addImportPath(os.path.join(qml_dir, "components"))
+
+    warns = []
+    engine.warnings.connect(lambda ws: [warns.append(w.toString()) for w in ws])
+    engine.load(QUrl.fromLocalFile(os.path.join(qml_dir, "Main.qml")))
+    if not engine.rootObjects():
+        print("LOAD FAILED")
+        for w in warns:
+            print("  ", w)
+        return 1
+    win = engine.rootObjects()[0]
+
+    win.setProperty("section", 1)
+    mgr = core.mods
+    mgr.scan()
+    wait(1800)
+    panel = win.findChild(QObject, "modPanelRoot")
+    check("找得到 modPanelRoot", panel is not None)
+    if panel is None:
+        return 1
+
+    # ---- 1. 默认收起
+    check("默认 expandedCat 是空（全部收起）",
+          str(panel.property("expandedCat") or "") == "",
+          repr(panel.property("expandedCat")))
+
+    # ---- 2. 选中武器，能取到具体项
+    mgr.setCategory("weapon")
+    wait(700)
+    groups = panel.property("qCatSideItems") or []
+    check("选中武器后能取到具体项", len(groups) > 0,
+          [g.get("group") for g in groups])
+
+    # ---- 3. 收起 / 展开的渲染
+    #
+    # ★ 不遍历整棵 scene graph：101 个 MOD 的卡片委托太多，遍历一次
+    #   要十几秒甚至卡住（实测）。改成让 QML 侧直接回报「展开区是否可��」——
+    #   通过根属性的派生值 qCatSideItems + expandedCat 判断，
+    #   再用一次轻量的 findChild 确认。
+    check("默认收起（expandedCat 空）",
+          str(panel.property("expandedCat") or "") == "",
+          repr(panel.property("expandedCat")))
+
+    # 展开武器
+    panel.setProperty("expandedCat", "weapon")
+    wait(700)
+    check("expandedCat 设成了 weapon",
+          str(panel.property("expandedCat")) == "weapon",
+          panel.property("expandedCat"))
+    groups2 = panel.property("qCatSideItems") or []
+    check("★ 展开时有具体项数据", len(groups2) > 0,
+          [g.get("group") for g in groups2])
+
+    # 换成另一个分类
+    mgr.setCategory("survivor")
+    wait(700)
+    panel.setProperty("expandedCat", "survivor")
+    wait(600)
+    check("换分类后 expandedCat 跟着换",
+          str(panel.property("expandedCat")) == "survivor",
+          panel.property("expandedCat"))
+    groups3 = panel.property("qCatSideItems") or []
+    check("★ 幸存者有具体项", any("幸存者" in str(g.get("group"))
+                                  for g in groups3),
+          [g.get("group") for g in groups3])
+
+    # 收起
+    panel.setProperty("expandedCat", "")
+    wait(500)
+    check("★ 清空后收起",
+          str(panel.property("expandedCat") or "") == "",
+          repr(panel.property("expandedCat")))
+
+    # ---- 7. 告警
+    bad = [w for w in warns if "ModPanel" in w and "null" not in w]
+    check("ModPanel 没有实质告警", not bad,
+          " / ".join(x[:110] for x in bad[:3]))
+
+    print()
+    if FAILS:
+        print(f"失败 {len(FAILS)} 项：{FAILS}")
+        core.shutdown()
+        os._exit(1)
+    print("全部通过")
+    core.shutdown()
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

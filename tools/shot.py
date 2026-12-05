@@ -122,14 +122,22 @@ def main() -> int:
             log("mods filter popup, local =", core.mods.localCount,
                 "hidden =", core.mods.hiddenCount)
         elif MODE == "mods-cat":
-            # 选中某个分类，看侧栏选中态（旧名保留：曾经用来截二级标签）
+            # 选中某个分类，看侧栏选中态 + 折叠展开
             # 第三个参数指定分类：survivor / weapon / item / 自建分类 key
+            # `--expand` 在参数里时顺带展开该分类的具体项
             win.setProperty("section", 1)
             core.mods.scan()
             wait_ms(1600)
             cat = EXTRA or "survivor"
             core.mods.setCategory(cat)
             wait_ms(600)
+            if "--expand" in sys.argv:
+                from PySide6.QtCore import QObject
+                p = win.findChild(QObject, "modPanelRoot")
+                if p is not None:
+                    p.setProperty("expandedCat", cat)
+                    wait_ms(700)
+                    log("expanded:", p.property("expandedCat"))
             log("mods category =", cat, "count =", core.mods.totalCount)
         elif MODE == "mods-dup":
             # 状态选「重复替换」，看冲突明细面板

@@ -78,6 +78,17 @@ Item {
     // 当前大类下可展开的具体项（按分组）：
     //   [{group: "手枪", items: [{tag:"9mm 手枪", count:2}, …]}, …]
     readonly property var qCatSideItems: mgr ? mgr.catSideItems : []
+    // ★ 折叠状态放在**根上**，不放委托里。
+    //
+    //   原因：委托里的 `property bool expanded` 在 Repeater 每次重建
+    //   （切分类、刷新）时会被重置，而且实测「点箭头的 onClicked 改了，
+    //   但界面没反应」—— 因为高度绑定在同一个委托的另一个属性上，
+    //   依赖链在委托重建后断开。
+    //
+    //   放根上还有个好处：**同一时刻只展开一个分类**（expandedCat 是单个 key），
+    //   不会出现「点开武器、人物也还开着」的混乱 —— 这正是用户要的
+    //   「这样不会一点开就很乱」。
+    property string expandedCat: ""
     readonly property string qCategory: mgr ? mgr.categoryFilter : ""
     // 当前选中分类的**显示名**（空分类的空状态提示要用它）。
     // ★ 不能在 QML 里按 key 反查 `M.CATEGORY_LABELS`（那是 Python 的），
@@ -1210,9 +1221,24 @@ Item {
                                 // 自建分类的 key 一律 u_ 开头
                                 readonly property bool custom:
                                     String(modelData.key || "").indexOf("u_") === 0
-                                // 选中这个大类时才展开具体项
-                                readonly property bool expanded: on
-                                height: 28 + (expanded ? subCol.childrenRect.height + 2 : 0)
+                                // ★ 折叠状态在根上（page.expandedCat），
+                                //   委托只读它。这样：
+                                //     · 同一时刻只展开一个分类
+                                //     · 切分类/刷新重建委托时状态不丢
+                                readonly property bool expanded:
+                                    page.expandedCat === String(modelData.key)
+                                // 有具体项的分类才显示箭头（地图/脚本等没有）
+                                readonly property bool hasSub:
+                                    on && page.qCatSideItems.length > 0
+                                // ★ 高度 = 分类行 28 + 展开区高度。
+                                //   展开区高度用 `subCol.implicitHeight` 而不是
+                                //   `childrenRect.height` —— 后者会读子项的
+                                //   scene 位置，而子项又锚在父项上，形成
+                                //   「Binding loop detected for property height」
+                                //   （实测）。Column 的 implicitHeight 只由内容
+                                //   累加得出，不会回头读父项。
+                                height: 28 + (expanded && hasSub
+                                              ? subCol.implicitHeight + 2 : 0)
 
                                 // ---- 分类行本体
                                 Rectangle {
@@ -1246,8 +1272,8 @@ Item {
                                         anchors.left: parent.left
                                         anchors.leftMargin:
                                             catWrap.modelData.nested ? 20 : 12
-                                        anchors.right: parent.right
-                                        anchors.rightMargin: 8
+                                        anchors.right: expandBtn.left
+                                        anchors.rightMargin: 4
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: catWrap.modelData.label
                                         elide: Text.ElideRight
@@ -1257,9 +1283,59 @@ Item {
                                         font.weight: catWrap.on ? Font.DemiBold
                                                                 : Font.Normal
                                     }
+
+                                    // ---- 折叠箭头（用户要求加在右侧）
+                                    //
+                                    // ★ 只有「有具体项」的分类才显示（地图/脚本/HUD
+                                    //   本来就没有具体型号，给个箭头点开是空的）。
+                                    // ★ 用 `opacity` 而不是 `visible` 控制显隐：
+                                    //   侧栏里那些行窄，鼠标要能稳稳点到，
+                                    //   visible:false 的 Item 不参与命中测试。
+                                    Rectangle {
+                                        id: expandBtn
+                                        objectName: "modCatExpand_" +
+                                                    (catWrap.modelData.key || "")
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 2
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 20
+                                        height: 20
+                                        radius: 4
+                                        // 没有子项时也占位（保持文字右边距一致），
+                                        // 但不显示、不可点
+                                        opacity: catWrap.hasSub ? 1 : 0
+                                        color: expMa.containsMouse
+                                               ? Theme.scrim(0.12) : "transparent"
+
+                                        Text {
+                                            anchors.centerIn: parent
+                                            // ▸ / ▾ ：用主题图标字体，退化也有字符
+                                            text: catWrap.expanded ? "\uE70D"
+                                                                   : "\uE76C"
+                                            font.family: Theme.iconFont
+                                            font.pixelSize: 10
+                                            color: expMa.containsMouse
+                                                   ? Theme.accent : Theme.textMute
+                                        }
+                                        MouseArea {
+                                            id: expMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                // 同一个再点一次 = 收起；换一个 = 只开那个
+                                                var k = String(catWrap.modelData.key);
+                                                page.expandedCat =
+                                                    (page.expandedCat === k) ? "" : k;
+                                            }
+                                        }
+                                    }
+
                                     MouseArea {
                                         id: chipMa
                                         anchors.fill: parent
+                                        // 右侧 24px 让给折叠箭头
+                                        anchors.rightMargin: 24
                                         hoverEnabled: true
                                         // ★ 右键 = 管理这个分类（改名/删除）。
                                         acceptedButtons: Qt.LeftButton | Qt.RightButton
