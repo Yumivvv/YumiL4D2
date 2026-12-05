@@ -2070,7 +2070,8 @@ Item {
                                 anchors.left: dupTag.right
                                 anchors.leftMargin: 6
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - dupTag.width - 70
+                                // 右边要给「N 个抢」和复制按钮留位置
+                                width: parent.width - dupTag.width - 88
                                 text: {
                                     var names = [];
                                     for (var i = 0; i < modelData.mods.length; ++i) {
@@ -2087,33 +2088,61 @@ Item {
                             }
                             Text {
                                 anchors.right: parent.right
+                                anchors.rightMargin: 26
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: modelData.count + " 个抢"
                                 color: Qt.rgba(0.98, 0.65, 0.25, 1.0)
                                 font.family: Theme.monoFont
                                 font.pixelSize: 9
-                                rightPadding: 4
                             }
 
-                            // 点一行 = 把这一组的冲突清单复制到剪贴板。
-                            // ★ 为什么不做「点一下选中这些卡片」：那会和
-                            //   现有的多选（勾选态）打架，用户勾了一半再点这里
-                            //   会被清掉。复制成文字更安全，也方便他去群里问人。
+                            // 点一行 = **选中**这一组的相关 MOD（用户要求）。
+                            // 之后可以直接「批量禁用 / 删除」处理掉多余的。
+                            // 右侧那个小按钮才是「复制清单」。
                             MouseArea {
                                 id: dupRowMa
                                 anchors.fill: parent
+                                anchors.rightMargin: 26
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    var lines = ["【" + modelData.tag + "】被 "
-                                                 + modelData.count + " 个 MOD 替换："];
-                                    for (var i = 0; i < modelData.mods.length; ++i) {
-                                        var m = modelData.mods[i];
-                                        lines.push("  " + (m.enabled ? "[启用]"
-                                                                     : "[禁用]")
-                                                   + " " + m.name);
+                                onClicked: page.mgr.selectDuplicateGroup(
+                                    String(modelData.tag))
+                            }
+
+                            // 复制清单（不想选中、只想记下来时用）
+                            Rectangle {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 22
+                                height: 22
+                                radius: 4
+                                color: dupCopyMa.containsMouse
+                                       ? Theme.scrim(0.10) : "transparent"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "\uE8C8"      // Copy
+                                    font.family: Theme.iconFont
+                                    font.pixelSize: 10
+                                    color: dupCopyMa.containsMouse
+                                           ? Theme.accent : Theme.textMute
+                                }
+                                MouseArea {
+                                    id: dupCopyMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        var lines = ["【" + modelData.tag + "】被 "
+                                                     + modelData.count + " 个 MOD 替换："];
+                                        for (var i = 0; i < modelData.mods.length; ++i) {
+                                            var m = modelData.mods[i];
+                                            lines.push("  " + (m.enabled ? "[启用]"
+                                                                         : "[禁用]")
+                                                       + " " + m.name);
+                                        }
+                                        core.copyText(lines.join("\n"));
                                     }
-                                    core.copyText(lines.join("\n"));
                                 }
                             }
                         }
@@ -2152,7 +2181,10 @@ Item {
 
             readonly property int cols: Math.max(2, Math.floor((width + page.gap) / (page.cardMin + page.gap)))
             cellWidth: Math.floor(width / cols)
-            cellHeight: Math.floor(cellWidth * 0.60) + 82
+            // +82 是封面以下的文字区高度。多给 17 是「重复替换」那枚小角标的位置 ——
+            // 没有冲突的卡片会空出这一条，但**不能按张动态算高度**：
+            // GridView 的 cellHeight 是全局统一的，逐张变高会把网格排歪。
+            cellHeight: Math.floor(cellWidth * 0.60) + 99
 
             // ★ 防「禁用 MOD 后列表跳回最开头」的兜底。
             //   后端已经改成原位刷新（不 beginResetModel），但万一走到
@@ -2233,6 +2265,9 @@ Item {
                 required property bool favorited
                 required property bool hasUpdate
                 required property bool checked
+                // 重复替换标注：「M16 突击步枪 ×2」；没有冲突时是空串
+                required property string dupText
+                property var dupTags
                 required property bool inWorkshopDir
 
                 // 选中指示：一整圈描边，**画在所有内容之上**。
@@ -2423,6 +2458,7 @@ Item {
 
                 // 分类 · 体积 · 替换内容
                 Text {
+                    id: cardMeta
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: cardTitle.bottom
@@ -2440,6 +2476,58 @@ Item {
                     color: Theme.textMute
                     font.family: Theme.uiFont
                     font.pixelSize: 10
+                }
+
+                // ---- 重复替换标注
+                //
+                // ★ 用户要的：「MOD上会标注是什么东西」。
+                //   光看「武器 · M16 突击步枪」看不出「还有谁也在换 M16」——
+                //   这行小字直接写「M16 突击步枪 ×2」。
+                //
+                // ★ 只在**有冲突时**出现（dupText 为空就不占位），
+                //   否则每张卡都挂个空行，列表会显得很碎。
+                Rectangle {
+                    id: dupBadge
+                    objectName: "modDupBadge_" + (card.stem || "")
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: cardMeta.bottom
+                    anchors.leftMargin: 7
+                    anchors.rightMargin: 7
+                    anchors.topMargin: 2
+                    height: visible ? 15 : 0
+                    visible: String(card.dupText || "") !== ""
+                    radius: 3
+                    color: Qt.rgba(0.98, 0.65, 0.25, dupMa.containsMouse
+                                          ? 0.20 : 0.13)
+                    border.width: 1
+                    border.color: Qt.rgba(0.98, 0.65, 0.25, 0.40)
+
+                    Text {
+                        anchors.fill: parent
+                        anchors.leftMargin: 4
+                        anchors.rightMargin: 4
+                        verticalAlignment: Text.AlignVCenter
+                        text: "⚠ " + String(card.dupText || "")
+                        elide: Text.ElideRight
+                        color: Qt.rgba(0.98, 0.75, 0.45, 1.0)
+                        font.family: Theme.uiFont
+                        font.pixelSize: 9
+                    }
+
+                    MouseArea {
+                        id: dupMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        // 点一下直接跳到「重复替换」视图并选中这一组
+                        onClicked: {
+                            page.mgr.setStatusFilter(7);
+                            var tags = card.dupTags || [];
+                            if (tags.length > 0)
+                                page.mgr.selectDuplicateGroup(String(tags[0]));
+                        }
+                    }
                 }
 
                 // 可更新提示

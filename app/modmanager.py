@@ -98,6 +98,8 @@ class ModListModel(QAbstractListModel):
         # 卡片/详情用的扩展字段
         "category", "categoryLabel", "categoryShort", "categoryFine",
         "catTags", "content", "favorited", "tags",
+        # 重复替换的标注（卡片上用）
+        "dupText", "dupCount", "dupTags",
         "categoryManual", "categoryAuto", "categoryAutoLabel", "catKey",
         "viewsText", "subsText", "createdText", "dirText", "selected",
         "hasUpdate", "updateText", "updatedText",
@@ -1725,12 +1727,61 @@ class ModManager(QObject):
             return False
         return True
 
+    def _annotate_duplicates(self) -> None:
+        """给每条 MOD 写 `dupTags`（它和谁在抢同一个实体）和 `dupText`。
+
+        ★ 用户要的：「MOD上会标注是什么东西」。
+          卡片上光显示「武器 · M16 突击步枪」是不够的 —— 看不出来
+          「另外还有两个 MOD 也在换 M16」。所以要标出冲突。
+
+        写入字段：
+            dupTags   ["武士刀"]            它参与的冲突实体名（可能多个）
+            dupText   "武士刀 ×2"            卡片上直接显示的那串字
+            dupCount  2                     有多少个别的 MOD 也在抢（含自己）
+
+        ★ 这里改的是**源列表**（`_all_local` / `_all_workshop`），
+          不是模型 —— 模型每次 `_apply_filter` 都从源列表重建，
+          改模型会被冲掉（和勾选状态那个坑同源，见 set_checked 的注释）。
+        """
+        groups = self._duplicate_groups()
+        # path(normcase) → [实体名, …]
+        by_path: dict[str, list[str]] = {}
+        for tag, mods in groups.items():
+            for m in mods:
+                k = os.path.normcase(str(m.get("path") or ""))
+                if k:
+                    by_path.setdefault(k, []).append(tag)
+
+        for attr in ("_all_local", "_all_workshop"):
+            for m in getattr(self, attr, []):
+                k = os.path.normcase(str(m.get("path") or ""))
+                tags = by_path.get(k) or []
+                m["dupTags"] = tags
+                if tags:
+                    # 「武士刀 ×2」：×N 是这个实体的冲突个数（含自己），
+                    # 比只写名字更能让用户意识到严重程度。
+                    parts = []
+                    for t in tags[:2]:
+                        n = len(groups.get(t) or [])
+                        parts.append(f"{t} ×{n}")
+                    if len(tags) > 2:
+                        parts.append(f"等 {len(tags)} 项")
+                    m["dupText"] = "  ".join(parts)
+                    m["dupCount"] = max(len(groups.get(t) or []) for t in tags)
+                else:
+                    m["dupText"] = ""
+                    m["dupCount"] = 0
+
     def _apply_filter(self) -> None:
         if self._closing:
             return
         # 重复检测的缓存必须在这里清掉：MOD 的启用/禁用、删除、改名
         # 都会走到 `_apply_filter`，缓存留着就会拿到过期的冲突集合。
         self._dup_cache = None
+        # ★ 冲突标注：卡片上要显示「这把枪还有谁在抢」。
+        #   必须在**筛选之前**算好并写回源列表 —— 它是 MOD 的固有属性，
+        #   不该随筛选变化（筛掉之后卡片上就不显示了，那是另一回事）。
+        self._annotate_duplicates()
         any_filter = bool(self._filter or self._min_mb or self._max_mb
                           or self._status_filter or self._category
                           or self.hasImportFilter)
@@ -2454,6 +2505,56 @@ class ModManager(QObject):
             for row in range(model.rowCount()):
                 if os.path.normcase(model._items[row].get("path") or "") == key:
                     model.set_checked(row, value)
+
+    # ---------------------------------------------------- 重复：选中 + 标注
+    @Slot(str, result="QVariantMap")
+    def selectDuplicateGroup(self, tag: str) -> dict:
+        """点冲突明细里的某一行 → **勾选**那一组的相关 MOD。
+
+        ★ 用户要的：「重复会选择重复的MOD」。
+          之前只是把清单复制到剪贴板，还得自己去 33 个卡片里找。
+          现在点一行就把那几个 MOD 勾上，可以直接接着「批量禁用/删除」。
+
+        ★ 先清空再勾选：不清的话上一次选的点第二行会累加，
+          用户以为「怎么越选越多」。这是「点一行 = 选中这一组」的语义。
+        """
+        name = str(tag or "").strip()
+        if not name:
+            return {"ok": False, "error": "没有指定实体", "count": 0}
+        groups = self._duplicate_groups()
+        mods = groups.get(name) or []
+        if not mods:
+            return {"ok": False, "error": "这个实体没有冲突", "count": 0}
+
+        # 全部清掉（只动内存 + 模型，不必逐个走 _sync_checked 的性能开销）
+        self._checked_paths.clear()
+        for attr in ("_all_local", "_all_workshop"):
+            for m in getattr(self, attr, []):
+                m["checked"] = False
+        for model in (self._all, self._local, self._workshop):
+            for row in range(model.rowCount()):
+                model.set_checked(row, False)
+
+        keys: set[str] = set()
+        for m in mods:
+            k = os.path.normcase(str(m.get("path") or ""))
+            if k:
+                keys.add(k)
+                self._checked_paths.add(k)
+        for attr in ("_all_local", "_all_workshop"):
+            for m in getattr(self, attr, []):
+                if os.path.normcase(m.get("path") or "") in keys:
+                    m["checked"] = True
+        for model in (self._all, self._local, self._workshop):
+            for row in range(model.rowCount()):
+                if os.path.normcase(model._items[row].get("path") or "") in keys:
+                    model.set_checked(row, True)
+
+        self.selectionChanged.emit()
+        self._set_status(
+            f"「{name}」有 {len(keys)} 个 MOD 在抢同一个位置，已全部选中")
+        self.toast(f"已选中 {len(keys)} 个冲突 MOD", "info")
+        return {"ok": True, "count": len(keys), "tag": name}
 
     @Slot(bool)
     def checkAllLocal(self, value: bool) -> None:

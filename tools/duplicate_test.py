@@ -202,8 +202,71 @@ def main() -> int:
               f"{real.allModel.rowCount()} vs {real.statusCounts.get('duplicate')}")
         real.setStatusFilter(0)
 
-    # ---------------------------------------------------- 7. 源码断言
-    print("=== 7. 界面接线 ===")
+    # ------------------------------------------ 7. 点冲突行 → 选中相关 MOD
+    print("=== 7. selectDuplicateGroup：点一行就勾上那一组 ===")
+    mgr2 = MM.ModManager()
+    mgr2._all_local = [
+        mk("刀1", "weapon", ["武士刀"], enabled=True),
+        mk("刀2", "weapon", ["武士刀"], enabled=False),
+        mk("刀3", "weapon", ["武士刀"], enabled=True),
+        mk("枪1", "weapon", ["M16 突击步枪"]),
+        mk("枪2", "weapon", ["M16 突击步枪"]),
+        mk("独立", "weapon", ["AK-47 突击步枪"]),
+    ]
+    mgr2._all_workshop = []
+    mgr2._apply_filter()
+
+    r = mgr2.selectDuplicateGroup("武士刀")
+    check("返回 ok", r.get("ok") is True, r)
+    check("★ 选中了 3 个（武士刀那组）", r.get("count") == 3, r.get("count"))
+    check("checkedCount 对得上", mgr2.checkedCount == 3, mgr2.checkedCount)
+
+    # 只勾了武士刀那组，枪那组不该被选中
+    checked_names = sorted(m.get("name") for m in mgr2._all_local if m.get("checked"))
+    check("★ 只选中武士刀那组", checked_names == ["刀1", "刀2", "刀3"], checked_names)
+
+    # 再点另一组：要**替换**而不是累加
+    r2 = mgr2.selectDuplicateGroup("M16 突击步枪")
+    check("点第二组返回 2", r2.get("count") == 2, r2.get("count"))
+    check("★ 选中数变成 2（不是累加成 5）", mgr2.checkedCount == 2,
+          mgr2.checkedCount)
+    checked_names = sorted(m.get("name") for m in mgr2._all_local if m.get("checked"))
+    check("换成了枪那组", checked_names == ["枪1", "枪2"], checked_names)
+
+    # 不存在 / 无冲突的实体
+    r3 = mgr2.selectDuplicateGroup("不存在的实体")
+    check("找不到的实体返回 ok=False", r3.get("ok") is False, r3)
+    r4 = mgr2.selectDuplicateGroup("AK-47 突击步枪")
+    check("只有 1 个 MOD 的实体不算冲突", r4.get("ok") is False, r4)
+
+    # ------------------------------------------ 8. 卡片上的冲突标注
+    print("=== 8. 卡片标注：dupText / dupCount ===")
+    mgr2._apply_filter()
+    by_name = {m.get("name"): m for m in mgr2._all_local}
+    check("刀1 有 dupText", by_name["刀1"].get("dupText") == "武士刀 ×3",
+          by_name["刀1"].get("dupText"))
+    check("刀1 的 dupCount 是 3", by_name["刀1"].get("dupCount") == 3,
+          by_name["刀1"].get("dupCount"))
+    check("刀1 的 dupTags 含武士刀",
+          "武士刀" in (by_name["刀1"].get("dupTags") or []),
+          by_name["刀1"].get("dupTags"))
+    check("★ 独立那条没有标注", by_name["独立"].get("dupText") == "",
+          repr(by_name["独立"].get("dupText")))
+
+    # 同时参与两个冲突的 MOD
+    mgr2._all_local = [
+        mk("双换", "weapon", ["武士刀", "M16 突击步枪"]),
+        mk("刀", "weapon", ["武士刀"]),
+        mk("枪", "weapon", ["M16 突击步枪"]),
+    ]
+    mgr2._apply_filter()
+    sh = next(m for m in mgr2._all_local if m.get("name") == "双换")
+    text = str(sh.get("dupText") or "")
+    check("★ 双换的 MOD 标出两个冲突",
+          "武士刀" in text and "M16" in text, text)
+
+    # ---------------------------------------------------- 9. 源码断言
+    print("=== 9. 界面接线 ===")
     qml = open(os.path.join(ROOT, "qml", "components", "ModPanel.qml"),
                encoding="utf-8").read()
     check("侧栏有「重复替换」入口", 'label: "重复替换"' in qml)
