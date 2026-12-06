@@ -118,6 +118,7 @@ DEFAULT_SUITE = [
     "expire_days_test",
     "collections_test",
     "translate_test",
+    "translate_stuck_test",
     "archive_import_test",
     "round18_test",
     "round21_test",

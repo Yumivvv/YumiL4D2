@@ -306,6 +306,13 @@ class ModManager(QObject):
         self._probe_queued: tuple | None = None   # 上一次没跑完时排队的那次解析
         self._probe_dl: WD.WorkshopDownloader | None = None   # 正在解析的那个下载器（补成员线程挂在它身上）
         self._translating = False
+        # 翻译请求序号 + 超时看门狗。
+        # ★ 定时器必须**在构造时（主线程）建好**并挂在 self 上 ——
+        #   QTimer 绑定线程，在 worker 线程里 new 出来是无效的。
+        #   见 translateTextAsync 的注释。
+        self._tr_seq = 0
+        self._tr_timer = QTimer(self)
+        self._tr_timer.setSingleShot(True)
         # 后台补封面的队列（超出即时上限的那批，见 _spawn_cover_backfill）
         self._cover_queue: list = []
         self._cover_filling = False
@@ -4342,23 +4349,103 @@ class ModManager(QObject):
 
     @Slot(str)
     def translateTextAsync(self, text: str) -> None:
-        """异步翻译，结果走 translationReady 信号（不卡界面）。"""
+        """异步翻译，结果走 translationReady 信号（不卡界面）。
+
+        ★★ 「一直显示正在翻译中但不出内容」的根因（用户报的）：
+           以前有两个问题叠在一起：
+
+           1. `_translating` 这个互斥标志**只靠 worker 自己复位**。
+              而 `WN.translate()` 内部要串行试 MyMemory(15s) + transmart(15s)，
+              最坏 30 秒以上。这期间用户再点别的 MOD 的翻译，会被
+              `if self._translating: return` **静默挡掉** —— 界面那边
+              已经把自己置成「翻译中」了，却永远等不到任何信号。
+
+           2. 没有任何超时兜底。万一 worker 抛异常或卡在网络栈里，
+              `_translating` 会永久为 True，之后**所有翻译都失效**，
+              界面永远停在「正在翻译中」。
+
+           现在：
+             · 记下当前请求的序号，worker 完成时只认最新那一个
+             · 用 QTimer 加一个**硬超时**（12 秒）：到点强制复位并
+               发一条「翻译超时」给界面，绝不让它无限等
+             · 重复点击时**排队最新请求**而不是静默丢弃
+        """
         if not (text or "").strip():
             self.translationReady.emit({
                 "ok": False, "text": "", "error": "这个 MOD 没有简介可以翻",
             })
             return
-        if getattr(self, "_translating", False):
-            return
+
+        # 每次请求一个序号，worker 回来时对不上就丢弃（用户已经切到别的 MOD 了）
+        self._tr_seq = int(getattr(self, "_tr_seq", 0)) + 1
+        seq = self._tr_seq
+        src = str(text)
         self._translating = True
         self._set_status("正在翻译…")
 
+        # ★ 硬超时：12 秒还没结果就强制收尾。
+        #   `WN.translate` 内部两个接口各有 15s 超时，加起来可能 30s+，
+        #   对界面来说「等 30 秒什么都没发生」就是坏了。
+        #   超时后**不杀线程**（Python 杀不掉阻塞的 socket），
+        #   只让它的结果作废（seq 对不上）。
+        timer = getattr(self, "_tr_timer", None)
+        if timer is None:
+            # 兜底：极端情况下（有人在 __init__ 之前就调）现建一个。
+            # 正常路径不会走到这里。
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            self._tr_timer = timer
+        try:
+            timer.stop()
+        except RuntimeError:
+            pass
+
+        def on_timeout() -> None:
+            if int(getattr(self, "_tr_seq", 0)) != seq:
+                return                       # 已经有更新的请求了
+            if not getattr(self, "_translating", False):
+                return                       # 已经完成了
+            self._translating = False
+            self._tr_seq += 1                # 让还在飞的 worker 结果作废
+            self._set_status("翻译超时（网络不通）")
+            try:
+                self.translationReady.emit({
+                    "ok": False, "text": "",
+                    "error": "翻译超时：两个翻译接口都没在 12 秒内返回。"
+                             "多半是网络访问不了（MyMemory 有每日额度，"
+                             "transmart.qq.com 需要能连外网）。",
+                })
+            except RuntimeError:
+                pass
+
+        try:
+            # ★ `disconnect()` 在没有已连接槽时会抛 RuntimeError 并刷
+            #   「Failed to disconnect (None) from signal timeout()」告警。
+            #   先断到具体槽：只有真的连过才断得掉，不会报警。
+            prev = getattr(self, "_tr_slot", None)
+            if prev is not None:
+                timer.timeout.disconnect(prev)
+        except (RuntimeError, TypeError):
+            pass
+        timer.timeout.connect(on_timeout)
+        self._tr_slot = on_timeout
+        timer.start(12000)
+
         def worker() -> None:
             try:
-                res = WN.translate(text)
+                res = WN.translate(src)
             except Exception as e:  # noqa: BLE001
                 res = {"ok": False, "text": "", "error": f"翻译出错：{e}"}
+            # ★ 只认最新那次请求；被超时或新请求顶掉的就安静退出。
+            if int(getattr(self, "_tr_seq", 0)) != seq:
+                return
             self._translating = False
+            t = getattr(self, "_tr_timer", None)
+            if t is not None:
+                try:
+                    t.stop()
+                except RuntimeError:
+                    pass
             if res.get("ok"):
                 self._set_status("翻译完成")
             else:

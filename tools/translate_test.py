@@ -100,8 +100,24 @@ check("没有把接口的英文提示当译文返回",
 
 print()
 print("=== 3. 腾讯兜底：MyMemory 挂了它要能顶上 ===")
+#
+# ★ 这一节的前提是「transmart 能连上」。但这台机器实测 transmart
+#   是**连不上**的（TCP 都超时）。所以先单独探一下它 ——
+#   探不通就 skip，别让一个环境问题长期把回归染红。
+def transmart_reachable() -> bool:
+    try:
+        import socket
+        socket.create_connection((WN.TRANSLATE_HOST, 443), timeout=6).close()
+        return True
+    except OSError:
+        return False
+
+
 if not online():
     skip("腾讯兜底实测（当前网络连不上翻译服务）")
+elif not transmart_reachable():
+    skip(f"腾讯兜底实测（{WN.TRANSLATE_HOST} 当前连不上，"
+         f"这台机器实测 TCP 超时）")
 else:
     orig_mm = WN._translate_chunk_mymemory
     orig_tm = WN._translate_chunk_transmart

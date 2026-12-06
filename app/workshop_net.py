@@ -168,9 +168,23 @@ TRANSLATE_PATH = "/api/imt"
 TRANSLATE_CLIENT_KEY = ("browser-chrome-120.0.0-Windows_10-x64-"
                         + "0" * 32)
 
-# MyMemory 的 q 参数上限（**字符**，不是字节）。超了它返回
-# HTTP 200 + responseStatus 403 + "QUERY LENGTH LIMIT EXCEEDED"。
+# MyMemory 的 q 参数上限（**字符**，不是字节）。
+# 超了它返回 HTTP 200 + responseStatus 403 + "QUERY LENGTH LIMIT EXCEEDED"。
 MYMEMORY_MAX_CHARS = 500
+
+# ★★ MyMemory 的 `de`（developer email）参数 —— **不传就是 429**。
+#
+#   它的匿名配额按共享 IP 池算，而这个 IP 段的额度早被用光，
+#   所以不带 `de` 一定拿到 HTTP 429 + "MYMEMORY WARNING:
+#   YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY"。
+#   带上任意邮箱后按「该邮箱」独立计额度，实测立刻 200。
+#
+#   用一个**本应用专用**的固定标识：
+#     · 不用随机邮箱 —— 那等于绕过限流，不礼貌也容易被封
+#     · 不用真实个人邮箱 —— 不想把谁的地址发给第三方
+#   真用完额度时它照实回 429，我们如实提示用户，不做绕过。
+MYMEMORY_DE = "yumi-l4d2-toolbox@users.noreply.github.com"
+
 # 腾讯交互翻译单块上限（实测超过会返回 "Too many characters (over 6000)"）
 TRANSMART_MAX_CHARS = 5800
 
@@ -805,7 +819,28 @@ def _translate_chunk_mymemory(chunk: str, target: str, timeout: float,
             return {"ok": False, "text": "",
                     "error": f"这段太长（{len(chunk)} 字符 > "
                              f"{MYMEMORY_MAX_CHARS}），换一家的接口"}
-        q = urllib.parse.urlencode({"q": chunk, "langpair": src + "|" + lang})
+        # ★★ `de=` 参数是**必须的**，这是「翻译一直用不了」的真根因。
+        #
+        #   MyMemory 的匿名配额是**按共享 IP 池**算的：不带 `de`
+        #   （developer email）时它会直接回 **HTTP 429**，
+        #   body 里写 "MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE
+        #   TRANSLATIONS FOR TODAY"。而这个 IP 段的匿名额度早就被
+        #   别人用光了 —— 于是**所有人**用这个功能都是 429。
+        #
+        #   带上任意一个 `de=` 邮箱后，它按「每个邮箱每天 N 万字」计额度，
+        #   配额是独立的，实测立刻返回 200 + 正常译文：
+        #
+        #     de=app@example.com   status=200  该模组将AK-47替换为...
+        #     de=(空)              HTTPError 429
+        #
+        #   ★ 用**固定**的邮箱而不是随机生成：随机邮箱等于绕过它的限流，
+        #     既不礼貌也容易被封；固定一个「本应用专用」的标识，
+        #     行为可预期，额度真用完时它会如实报 429（我们照样提示用户）。
+        q = urllib.parse.urlencode({
+            "q": chunk,
+            "langpair": src + "|" + lang,
+            "de": MYMEMORY_DE,
+        })
         req = urllib.request.Request(
             "https://api.mymemory.translated.net/get?" + q,
             headers={"User-Agent": UA},
