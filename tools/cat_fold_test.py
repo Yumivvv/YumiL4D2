@@ -138,6 +138,24 @@ def main() -> int:
           str(panel.property("expandedCat") or "") == "",
           repr(panel.property("expandedCat")))
 
+    # ---- 6b. 防重叠：高度必须按内容算，不能靠 implicitHeight/childrenRect
+    #
+    # 用户报的：「点击折叠分类的内容，然后点其他东西导致文字突出 / 重叠」。
+    # 根因：委托高度用 `subCol.implicitHeight` 算出 1744 这种离谱值，
+    # 侧栏里只剩一个巨型委托，其余分类行全被它盖住。
+    #
+    # 这条断言盯住「必须自己按数据算高度」这件事 —— 谁改回 implicitHeight
+    # 就让测试红，而不是等用户截图发现。
+    qml = open(os.path.join(ROOT, "qml", "components", "ModPanel.qml"),
+               encoding="utf-8").read()
+    check("★ 展开区高度用数据算（不是 implicitHeight）",
+          "subHeight" in qml and "items.length * 22" in qml,
+          "subHeight 缺失")
+    check("★ 不再用 subCol.implicitHeight 当高度",
+          "28 + (expanded && hasSub" not in qml)
+    check("★ 点分类会收起展开项（防重叠）",
+          "page.expandedCat = \"\";" in qml and "function selectCategory" in qml)
+
     # ---- 7. 告警
     bad = [w for w in warns if "ModPanel" in w and "null" not in w]
     check("ModPanel 没有实质告警", not bad,

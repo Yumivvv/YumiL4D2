@@ -528,6 +528,22 @@ Item {
     // ★ key 为空 = 「新建」；有 key = 管理那个已有的分类。
     //   以前后端 createCategory / renameCategory / deleteCategory 三个都有，
     //   但界面**没有任何入口** —— 用户建错了的分类删不掉，只能一直留着。
+    // 选中分类的**唯一入口**。
+    //
+    // ★ 为什么要有这个函数（用户报的）：
+    //   「点击折叠分类的内容，然后点其他东西导致文字突出，
+    //    点击其他分类应该关闭自身分类，防止其他分类的时候重叠」
+    //
+    //   之前点分类走的是 `mgr.setCategory(key)`，它只改后端筛选，
+    //   不管 `expandedCat` —— 于是展开着的那个分类仍然展开，
+    //   而侧栏高度是按「当前选中分类」算的，两个状态一错位就重叠。
+    //   现在点任何分类都先收起展开项，再切筛选。
+    function selectCategory(key) {
+        page.expandedCat = "";
+        if (page.mgr)
+            page.mgr.setCategory(String(key || ""));
+    }
+
     function openCategoryManager(key) {
         if (!page.mgr) return;
         page.catMgrKey = String(key || "");
@@ -1006,7 +1022,12 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: page.mgr.setStatusFilter(modelData.key)
+                            onClicked: {
+                                // 切状态时收起分类展开项 —— 否则「已重复」的
+                                // 子项和展开的分类项会同时挂在一栏里打架。
+                                page.expandedCat = "";
+                                page.mgr.setStatusFilter(modelData.key);
+                            }
                         }
                     }
                 }
@@ -1098,6 +1119,9 @@ Item {
                                                     String(modelData.tag));
                                             } else {
                                                 // 左键：只看这几条
+                                                // （顺手收起分类展开项，免得两栏
+                                                //  同时展开把侧栏撑乱）
+                                                page.expandedCat = "";
                                                 page.mgr.setDupFilter(
                                                     String(modelData.tag));
                                             }
@@ -1173,7 +1197,7 @@ Item {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: page.mgr.setCategory("")
+                        onClicked: page.selectCategory("")
                     }
                 }
 
@@ -1231,14 +1255,36 @@ Item {
                                 readonly property bool hasSub:
                                     on && page.qCatSideItems.length > 0
                                 // ★ 高度 = 分类行 28 + 展开区高度。
-                                //   展开区高度用 `subCol.implicitHeight` 而不是
-                                //   `childrenRect.height` —— 后者会读子项的
-                                //   scene 位置，而子项又锚在父项上，形成
-                                //   「Binding loop detected for property height」
-                                //   （实测）。Column 的 implicitHeight 只由内容
-                                //   累加得出，不会回头读父项。
-                                height: 28 + (expanded && hasSub
-                                              ? subCol.implicitHeight + 2 : 0)
+                                //
+                                //   ★★ 这里踩过两次坑，都写下来：
+                                //   1) `subCol.childrenRect.height` → Binding loop
+                                //      （它读子项 scene 位置，子项又锚在父项上）；
+                                //   2) `subCol.implicitHeight` → 算出来 1744 这种
+                                //      离谱值。因为 subCol 里是嵌套 Repeater +
+                                //      锚定 Column，Qt 对「锚定 + Repeater」的
+                                //      implicitHeight 推断不可靠（实测侧栏里只
+                                //      剩下一个 h=1744 的巨型委托，其余分类行
+                                //      全被它盖住 —— 用户报的「文字突出 / 重叠」）。
+                                //
+                                //   现在**自己算**：分组数 × (标题 17 + 项数 × 22 + 间距)。
+                                //   数据完全由后端给（qCatSideItems），不需要问布局。
+                                readonly property int subHeight: {
+                                    if (!expanded || !hasSub)
+                                        return 0;
+                                    var gs = page.qCatSideItems || [];
+                                    var h = 0;
+                                    for (var i = 0; i < gs.length; ++i) {
+                                        var items = (gs[i] || {}).items || [];
+                                        // 组标题 ≈ 17px（含上下 padding）
+                                        h += 17;
+                                        // 每项 22px
+                                        h += items.length * 22;
+                                        // 组间间距 1
+                                        h += 1;
+                                    }
+                                    return h + 4;
+                                }
+                                height: 28 + subHeight
 
                                 // ---- 分类行本体
                                 Rectangle {
@@ -1309,12 +1355,18 @@ Item {
 
                                         Text {
                                             anchors.centerIn: parent
-                                            // ▸ / ▾ ：用主题图标字体，退化也有字符
+                                            // ▾ 展开 / ▸ 收起。
+                                            // ★ 这两个字形和 ServersPage 的
+                                            //   「高级选项」用的是同一对，已验证可显示。
+                                            //   字号从 10 提到 12：10px 在 20x20 的
+                                            //   圆角块里会被挤成一个小点，用户报
+                                            //   「图标没显示 / 不好看」。
                                             text: catWrap.expanded ? "\uE70D"
                                                                    : "\uE76C"
                                             font.family: Theme.iconFont
-                                            font.pixelSize: 10
+                                            font.pixelSize: 12
                                             color: expMa.containsMouse
+                                                   || catWrap.expanded
                                                    ? Theme.accent : Theme.textMute
                                         }
                                         MouseArea {
@@ -1345,7 +1397,7 @@ Item {
                                                 page.openCategoryManager(
                                                     String(catWrap.modelData.key));
                                             else
-                                                page.mgr.setCategory(
+                                                page.selectCategory(
                                                     String(catWrap.modelData.key));
                                         }
                                     }
@@ -1369,10 +1421,12 @@ Item {
                                     anchors.topMargin: 2
                                     spacing: 1
                                     visible: catWrap.expanded
-                                    // ★ 不要写 `height: visible ? implicitHeight : 0`
-                                    //   —— Column.height 绑 implicitHeight 会
-                                    //   "Binding loop detected for property height"。
-                                    //   父项要高度就用 childrenRect.height。
+                                    // ★ 高度用父项算好的 `subHeight`（-4 是抵消
+                                    //   计算里加的余量）。**不要**绑 implicitHeight /
+                                    //   childrenRect —— 前者会算出 1744 这种离谱值，
+                                    //   后者触发绑定循环。见 catWrap.subHeight 的注释。
+                                    height: catWrap.expanded
+                                            ? Math.max(0, catWrap.subHeight - 4) : 0
 
                                     Repeater {
                                         model: catWrap.expanded
