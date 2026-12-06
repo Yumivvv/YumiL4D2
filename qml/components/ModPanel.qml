@@ -1275,25 +1275,45 @@ Item {
                                 //      剩下一个 h=1744 的巨型委托，其余分类行
                                 //      全被它盖住 —— 用户报的「文字突出 / 重叠」）。
                                 //
-                                //   现在**自己算**：分组数 × (标题 17 + 项数 × 22 + 间距)。
-                                //   数据完全由后端给（qCatSideItems），不需要问布局。
+                                //   现在**自己算**：逐项累加。
+                                //
+                                //   ★ 每一项必须和 delegate 的实际占地**逐条对齐**，
+                                //     少算 1px 底部就会和下一个分类的文字叠上
+                                //     （用户报的「二级内容最下面的内容重叠分类文字，
+                                //     估计是因为过长」）。所以这里把两个 Column 的
+                                //     spacing 也算进去：
+                                //       · 组内 Column spacing: 1（组标题 ↔ 第一项、
+                                //         项与项之间）
+                                //       · 外层 subCol spacing: 1（组与组之间）
+                                //       · 组标题：字号 9 的行高 ≈ 12 + topPadding 3
+                                //         + bottomPadding 1 = 16
+                                //       · 每一项：22
+                                //       · subCol topMargin 2
                                 readonly property int subHeight: {
                                     // 和 Repeater 的 model 条件保持一致：
                                     // 展开 **且** 这一行就是当前选中的分类
                                     if (!expanded || !hasSub || !on)
                                         return 0;
                                     var gs = page.qCatSideItems || [];
-                                    var h = 0;
+                                    if (gs.length === 0)
+                                        return 0;
+                                    var h = 2;        // subCol.topMargin
                                     for (var i = 0; i < gs.length; ++i) {
                                         var items = (gs[i] || {}).items || [];
-                                        // 组标题 ≈ 17px（含上下 padding）
-                                        h += 17;
-                                        // 每项 22px
+                                        // 组标题
+                                        h += 16;
+                                        // 组内 spacing：标题与第一项之间 1，
+                                        // 之后每多一项再 +1
+                                        h += 1 + Math.max(0, items.length - 1);
+                                        // 每项 22
                                         h += items.length * 22;
-                                        // 组间间距 1
-                                        h += 1;
+                                        // 组与组之间的 spacing
+                                        if (i < gs.length - 1)
+                                            h += 1;
                                     }
-                                    return h + 4;
+                                    // 底部余量：**宁多勿少** —— 少 1px 就会和下一个
+                                    // 分类的文字重叠，多 2px 只是留白。
+                                    return h + 6;
                                 }
                                 height: 28 + subHeight
 
@@ -1358,9 +1378,14 @@ Item {
                                         width: 20
                                         height: 20
                                         radius: 4
-                                        // 没有子项时也占位（保持文字右边距一致），
-                                        // 但不显示、不可点
-                                        opacity: catWrap.hasSub ? 1 : 0
+                                        // ★ 只在**选中该分类**时显示箭头（用户要求：
+                                        //   「修改只有点击该分类才有折叠图标」）。
+                                        //   以前是「有子项就显示」，于是三大类上一直挂着
+                                        //   三个箭头，侧栏显得很吵。
+                                        //   现在：没选中的分类是纯文字行，和工坊一致。
+                                        //   用 opacity 控制（visible:false 不参与命中测试，
+                                        //   会把点击区域也弄没）。
+                                        opacity: (catWrap.hasSub && catWrap.on) ? 1 : 0
                                         color: expMa.containsMouse
                                                ? Theme.scrim(0.12) : "transparent"
 
@@ -1384,6 +1409,10 @@ Item {
                                             id: expMa
                                             anchors.fill: parent
                                             hoverEnabled: true
+                                            // ★ 箭头不显示时不许吃点击 ——
+                                            //   它是叠在 chipMa 之上的，
+                                            //   不关掉的话右边 20px 点不动整行。
+                                            enabled: catWrap.hasSub && catWrap.on
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {
                                                 // 同一个再点一次 = 收起；换一个 = 只开那个
@@ -1397,8 +1426,11 @@ Item {
                                     MouseArea {
                                         id: chipMa
                                         anchors.fill: parent
-                                        // 右侧 24px 让给折叠箭头
-                                        anchors.rightMargin: 24
+                                        // 右侧让给折叠箭头 —— 只在箭头**真的显示**时让，
+                                        // 否则没选中的分类行右端 24px 会点不到
+                                        // （箭头 opacity 0 时整行都该可点）。
+                                        anchors.rightMargin:
+                                            (catWrap.hasSub && catWrap.on) ? 24 : 0
                                         hoverEnabled: true
                                         // ★ 右键 = 管理这个分类（改名/删除）。
                                         acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -1437,8 +1469,12 @@ Item {
                                     //   计算里加的余量）。**不要**绑 implicitHeight /
                                     //   childrenRect —— 前者会算出 1744 这种离谱值，
                                     //   后者触发绑定循环。见 catWrap.subHeight 的注释。
+                                    // ★ 高度用父项算好的 `subHeight`（-6 是抵消
+                                    //   计算里加的底部余量）。**不要**绑
+                                    //   implicitHeight / childrenRect —— 前者会算出
+                                    //   1744 这种离谱值，后者触发绑定循环。
                                     height: catWrap.expanded
-                                            ? Math.max(0, catWrap.subHeight - 4) : 0
+                                            ? Math.max(0, catWrap.subHeight - 6) : 0
 
                                     Repeater {
                                         // ★ 必须同时满足两个条件才出内容：

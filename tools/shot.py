@@ -138,6 +138,16 @@ def main() -> int:
                     p.setProperty("expandedCat", cat)
                     wait_ms(700)
                     log("expanded:", p.property("expandedCat"))
+                    # --bottom：展开后把侧栏滚到底，检查最后一项有没有压住
+                    # 下面的分类文字（用户报的「最下面的内容重叠分类文字」）
+                    if "--bottom" in sys.argv:
+                        fl = win.findChild(QObject, "modSideFlick")
+                        if fl is not None:
+                            ch = fl.property("contentHeight") or 0
+                            fh = fl.property("height") or 0
+                            fl.setProperty("contentY", max(0, ch - fh))
+                            wait_ms(600)
+                            log("scrolled to bottom:", ch, fh)
             log("mods category =", cat, "count =", core.mods.totalCount)
         elif MODE == "mods-dup":
             # 状态选「重复替换」，看冲突明细面板

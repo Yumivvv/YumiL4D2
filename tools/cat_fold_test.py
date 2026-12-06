@@ -169,6 +169,29 @@ def main() -> int:
     check("★ 展开区要求「既是展开的、又是选中的」",
           "catWrap.expanded && catWrap.on" in qml)
 
+    # ★★ 底部不许和下一个分类的文字重叠
+    #
+    # 用户报的：「修复二级内容最下面的内容重叠分类文字的问题，估计是因为过长」。
+    # 根因：高度只加了「组标题 + 项数 × 22」，漏了两个 Column 的 spacing，
+    # 底部少算几 px，最后一项就压到下一个分类上。
+    check("★ 高度算上了组内 spacing",
+          "items.length - 1" in qml,
+          "subHeight 少算组内间距")
+    check("★ 高度算上了组间 spacing",
+          "i < gs.length - 1" in qml,
+          "subHeight 少算组间间距")
+    check("★ 高度算上了 subCol.topMargin",
+          "subCol.topMargin" in qml and "var h = 2" in qml)
+
+    # ★★ 箭头只在选中的分类上显示
+    #
+    # 用户报的：「修改只有点击该分类才有折叠图标」。
+    check("★ 箭头只在选中时显示",
+          "(catWrap.hasSub && catWrap.on) ? 1 : 0" in qml,
+          "箭头还是只要有子项就显示")
+    check("★ 箭头隐藏时不吃点击（整行仍可点）",
+          "enabled: catWrap.hasSub && catWrap.on" in qml)
+
     # ---- 7. 告警
     bad = [w for w in warns if "ModPanel" in w and "null" not in w]
     check("ModPanel 没有实质告警", not bad,
