@@ -2298,11 +2298,14 @@ Window {
                                       ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.42)
                                       : Theme.border
 
+                        // ---- 左侧：头像 + 文字（Row 只管这两样）
+                        //
+                        // ★ 三颗按钮**不在这个 Row 里**（它们是右对齐的，
+                        //   在下面单独一块）。原因见那边注释。
                         Row {
+                            id: biliWhoRow
                             anchors.left: parent.left
                             anchors.leftMargin: 12
-                            anchors.right: parent.right
-                            anchors.rightMargin: 12
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 10
 
@@ -2311,7 +2314,6 @@ Window {
                                 width: 32
                                 height: 32
                                 radius: 16
-                                anchors.verticalCenter: parent.verticalCenter
                                 color: Theme.scrim(0.08)
                                 visible: core.biliLoggedIn
                                 Image {
@@ -2330,12 +2332,14 @@ Window {
                             //   最长 20 个字符，一个长名字就会把这一整行撑宽，右边那两颗
                             //   「切换账号 / 退出」被顶到卡片外面去（用户报的
                             //   「切换账号提示文字跳出 UI 范围」）。
-                            //   现在给它一个确定的可用宽度，超出的名字用 … 收尾。
                             Column {
                                 id: biliWhoCol
-                                anchors.verticalCenter: parent.verticalCenter
-                                // 头像 32 + 左右 padding 24 + 三个间距 30 + 两颗按钮 92+76
-                                width: Math.max(60, parent.width - 254)
+                                // 可用宽度 = 卡片宽 - 左右边距 24 - 头像 32
+                                //   - 头像与文字间距 10 - 按钮组预留 200
+                                //   留 200 是「切换账号 92 + 退出 76 + 间距 8 + 余量 24」，
+                                //   按已登录那种最宽的情况算，未登录时右边会多空一点，
+                                //   但**不会把长昵称撑出卡片**（那才是真正的问题）。
+                                width: Math.max(60, biliWhoRow.parent.width - 24 - 32 - 10 - 200)
                                 spacing: 2
                                 Text {
                                     width: parent.width
@@ -2363,31 +2367,31 @@ Window {
                                     maximumLineCount: 1
                                 }
                             }
+                        }
 
-                            Item { width: 1; height: 1 }
+                        // ---- 右侧：三颗按钮，**贴卡片右边界**
+                        //
+                        // ★ 用户报「应该要再靠右一点」：
+                        //   原来按钮是上面那个 Row 的顺序子项，未登录时只有一颗
+                        //   88px 的按钮，Row 从左往右排 —— 按钮右边空出一大块
+                        //   （用户截图里红框就是那块空白），看着像没排满。
+                        //
+                        // ★ 而且按钮不能放在 Row 里：Row 会给子项重新定位，
+                        //   QML 会直接报
+                        //     "Cannot specify left, right, horizontalCenter,
+                        //      fill or centerIn anchors for items inside Row"
+                        //   然后整个 Row 布局失效。所以按钮组必须是**卡片的直接子项**。
+                        Row {
+                            id: biliBtnRow
+                            anchors.right: parent.right
+                            anchors.rightMargin: 12
+                            anchors.verticalCenter: biliWhoRow.verticalCenter
+                            spacing: 8
 
-                            // ★ 按钮要和左侧**文字列的第一行**对齐，而不是整行中心。
-                            //
-                            //   以前 Row 用 `anchors.verticalCenter` 把整行（含按钮）
-                            //   垂直居中，而左侧 Column 有两行文字（「未登录」12px
-                            //   + 「扫码登录后即可…」10px，共约 26px），
-                            //   按钮 30px 也对齐「整行中心」—— 两个不同高度的块
-                            //   共用一条中线，视觉上按钮就比文字低了一截，
-                            //   看着像悬空（用户报的「扫码登录按钮位置有点不对劲」）。
-                            //
-                            //   这里改成锚到 `biliWhoCol` 的顶部，
-                            //   和「未登录」那行齐平；按钮比文字行高 6px，
-                            //   用 -3 的偏移让它落在文字行的光学中心上。
                             ActionButton {
                                 objectName: "biliLoginBtn"
                                 width: 88
                                 height: 30
-                                // ★ 和左侧文字列（biliWhoCol）**同一个垂直中心**。
-                                //   Row 里不能用 anchors.top（会被 Row 覆盖），
-                                //   但可以锚到那个 Column 的 centerIn —— 这样
-                                //   按钮和两行文字的**块中心**对齐，
-                                //   而不是和整行（含左右 padding）的中线对齐。
-                                anchors.verticalCenter: biliWhoCol.verticalCenter
                                 visible: !core.biliLoggedIn
                                 label: "扫码登录"
                                 onClicked: {
@@ -2403,12 +2407,6 @@ Window {
                                 objectName: "biliSwitchBtn"
                                 width: 92
                                 height: 30
-                                // ★ 和左侧文字列（biliWhoCol）**同一个垂直中心**。
-                                //   Row 里不能用 anchors.top（会被 Row 覆盖），
-                                //   但可以锚到那个 Column 的 centerIn —— 这样
-                                //   按钮和两行文字的**块中心**对齐，
-                                //   而不是和整行（含左右 padding）的中线对齐。
-                                anchors.verticalCenter: biliWhoCol.verticalCenter
                                 accent: false
                                 visible: core.biliLoggedIn
                                 label: "切换账号"
@@ -2425,12 +2423,6 @@ Window {
                                 objectName: "biliLogoutBtn"
                                 width: 76
                                 height: 30
-                                // ★ 和左侧文字列（biliWhoCol）**同一个垂直中心**。
-                                //   Row 里不能用 anchors.top（会被 Row 覆盖），
-                                //   但可以锚到那个 Column 的 centerIn —— 这样
-                                //   按钮和两行文字的**块中心**对齐，
-                                //   而不是和整行（含左右 padding）的中线对齐。
-                                anchors.verticalCenter: biliWhoCol.verticalCenter
                                 accent: false
                                 visible: core.biliLoggedIn
                                 label: "退出"

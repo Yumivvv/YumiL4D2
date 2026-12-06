@@ -71,9 +71,21 @@ def main() -> int:
     code = "\n".join(ln for ln in main_qml.splitlines()
                      if not ln.strip().startswith("//"))
 
-    check("左右两列都锚到文字列的中心",
-          code.count("anchors.verticalCenter: biliWhoCol.verticalCenter") == 3,
-          code.count("anchors.verticalCenter: biliWhoCol.verticalCenter"))
+    check("按钮组锚到文字行中心",
+          code.count("anchors.verticalCenter: biliWhoRow.verticalCenter") == 1,
+          code.count("anchors.verticalCenter: biliWhoRow.verticalCenter"))
+    check("★ 按钮组贴右边界（不是 Row 里的顺序项）",
+          "anchors.right: parent.right" in code
+          and "objectName: \"biliLoginBtn\"" in code)
+    # ★ 按钮组不能在 Row 里 —— 在 Row 里用 anchors.right 会让整个 Row 布局失效，
+    #   QML 直接报 "Cannot specify left, right, horizontalCenter, fill or
+    #   centerIn anchors for items inside Row"。
+    check("★ 按钮组不是 Row 的子项（否则布局失效）",
+          "id: biliBtnRow" in code)
+    # 用 biliWhoRow.parent 拿卡片宽度，不用后定义的 biliLoginCard
+    check("★ 文字列宽度用 biliWhoRow.parent（避开前向 id）",
+          "biliWhoRow.parent.width" in code
+          and "biliLoginCard.width" not in code)
     check("★ 不再用整行中线（那会让按钮偏低）",
           "anchors.verticalCenter: parent.verticalCenter\n"
           "                                anchors.verticalCenterOffset: "
