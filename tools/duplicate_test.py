@@ -321,6 +321,37 @@ def main() -> int:
     r5 = mgr3.selectDuplicateGroup("Tank")
     check("右键选中 Tank 那组", r5.get("ok") is True and r5.get("count") == 2, r5)
 
+    # ★★ 点过子项之后，必须能回到「全部重复」
+    #
+    # 用户报的：「已重复点了个二级内容导致无法看全部重复内容」。
+    # 根因：`setStatusFilter` 开头「值没变就 return」，而点「重复Tank」后
+    # statusFilter 已经是 7，再点「已重复」值仍是 7 → 直接 return，
+    # 清 `_cat_tag` 那段根本没跑，永远看不到全部。
+    mgr3.setStatusFilter(7)
+    mgr3.setDupFilter("Tank")
+    check("点 Tank 后被筛住", mgr3.dupTag == "Tank", mgr3.dupTag)
+    n_tank = mgr3.allModel.rowCount()
+
+    mgr3.setStatusFilter(7)          # 再点「已重复」整行
+    check("★ 再点「已重复」能回到全部（dupTag 清空）",
+          mgr3.dupTag == "", mgr3.dupTag)
+    check("★ 列表从 Tank 的 2 条恢复成全部冲突项",
+          mgr3.allModel.rowCount() > n_tank,
+          f"{n_tank} → {mgr3.allModel.rowCount()}")
+
+    # 「全部重复」这一条：tag 为空、置顶、带总数
+    full = mgr3.dupSideItemsFull
+    check("★ 完整列表含「全部重复」", len(full) > 0
+          and full[0].get("tag") == "", full[0] if full else None)
+    check("「全部重复」置顶", full[0].get("label") == "全部重复",
+          full[0].get("label") if full else None)
+    check("「全部重复」的 count = 参与冲突的 MOD 数",
+          full[0].get("count") == mgr3.statusCounts.get("duplicate"),
+          f"{full[0].get('count')} vs {mgr3.statusCounts.get('duplicate')}")
+    check("其余项仍是「重复X」",
+          all(str(it.get("label", "")).startswith("重复") for it in full[1:]),
+          [it.get("label") for it in full[1:3]])
+
     # ------------------------------------------ 11. 大类下展开具体项
     print("=== 11. catSideItems：大类下的具体项（按分组）===")
     mgr4 = MM.ModManager()
@@ -406,6 +437,13 @@ def main() -> int:
     check("左键快速筛选", "setDupFilter" in qml)
     check("右键选中模组", "selectDuplicateGroup" in qml)
     check("★ 旧的明细面板已移除", 'objectName: "modDupPanel"' not in qml)
+    # ★★ 用户要求：「添加已重复的折叠功能」
+    check("★ 「已重复」可折叠", "dupExpanded" in qml)
+    check("★ 折叠默认收起", "property bool dupExpanded: false" in qml)
+    check("★ 「已重复」有折叠箭头", 'objectName: "modDupExpandBtn"' in qml)
+    check("★ 箭头只在选中「已重复」时显示",
+          "modelData.key === 7 && parent.on" in qml)
+    check("★ 有「全部重复」入口", "dupSideItemsFull" in qml)
     check("卡片角标还在（标注是什么东西）", 'objectName: "modDupBadge_' in qml)
     check("子项最多 8 项、超出滚动", "dupSideFlick" in qml)
     # 用户第三次扩展：右侧折叠箭头，默认收起

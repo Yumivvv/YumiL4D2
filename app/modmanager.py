@@ -732,6 +732,42 @@ class ModManager(QObject):
         return self._status_filter == 7
 
     @Property("QVariantList", notify=statusChanged)
+    def dupSideItemsFull(self) -> list:
+        """「已重复」展开后的完整列表：第一项是「全部重复」，后面是各个重复项。
+
+             [{tag: "", label: "全部重复", count: <总MOD数>, active: <没筛单项>},
+              {tag: "Tank", label: "重复Tank", count: 2, active: ...}, …]
+
+        ★ 用户报的：「已重复点了个二级内容导致无法看全部重复内容」。
+          原来只能靠「再点一次同一个子项」取消 —— 不直观，而且
+          取消之后没有任何地方写着「我现在看的是全部」。
+          现在把「全部重复」做成一个**明确的条目**放在最上面：
+          点它一定回到总览（后端的 setStatusFilter(7) 也会清掉单项筛选）。
+        """
+        total = len(self._duplicate_paths())
+        out = [{
+            "tag": "",
+            "label": "全部重复",
+            "count": total,
+            "enabledCount": total,
+            "active": self._status_filter == 7 and not self._cat_tag,
+        }]
+        groups = self._duplicate_groups()
+        rest = []
+        for tag, mods in groups.items():
+            enabled = sum(1 for m in mods if m.get("enabled", True))
+            rest.append({
+                "tag": tag,
+                "label": "重复" + tag,
+                "count": len(mods),
+                "enabledCount": enabled,
+                "active": tag == self._cat_tag,
+            })
+        # 「冲突多的在前」，但「全部重复」永远置顶
+        rest.sort(key=lambda r: (-r["count"], r["tag"]))
+        return out + rest
+
+    @Property("QVariantList", notify=statusChanged)
     def catSideItems(self) -> list:
         """当前大类下可展开的具体项，**按分组**返回：
 
@@ -1533,12 +1569,24 @@ class ModManager(QObject):
           跨会话还停在「重复」会让用户下次进来以为 MOD 少了一半。
         """
         mode = mode if mode in (0, 1, 2, 3, 4, 5, 6, 7) else 0
-        if mode == self._status_filter:
-            return
+        # ★★ 这里**不能**「值没变就直接 return」。
+        #
+        #   用户报的：「已重复点了个二级内容导致无法看全部重复内容」。
+        #   根因：点「重复Tank」后 `_status_filter` 已经是 7，
+        #   再点侧栏的「已重复」（值同样是 7）→ 老代码直接 return，
+        #   下面「清 _cat_tag」那段根本没执行 → 永远停在那一个 tag 里，
+        #   看不到全部重复内容。
+        #
+        #   正确语义：点「已重复」= 回到**全部重复项总览**，
+        #   所以值相同时也必须把 `_cat_tag` 清掉重筛。
+        same_mode = mode == self._status_filter
+        had_tag = bool(self._cat_tag)
         self._status_filter = mode
-        # ★ 切状态时清掉「已重复」的单项筛选：留着的话点「全部模组」
-        #   还会被 `_dup_tag` 挡着，看起来像「点了没反应」。
+        # ★ 切状态时清掉「具体项」筛选：留着的话点「全部模组」还会被
+        #   `_cat_tag` 挡着，看起来像「点了没反应」。
         self._cat_tag = ""
+        if same_mode and not had_tag:
+            return                      # 真的什么都没变，不用重筛
         self._apply_filter()
         self._remember_filters()
         self.statusChanged.emit()

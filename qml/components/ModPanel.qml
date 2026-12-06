@@ -75,6 +75,11 @@ Item {
     readonly property var qDupGroups: mgr ? mgr.duplicateGroups : []
     // 侧栏「已重复」下直接列的具体项：[{tag, label:"重复Tank", count, active}]
     readonly property var qDupSideItems: mgr ? mgr.dupSideItems : []
+    // 「已重复」展开后的完整列表（第一项是「全部重复」）
+    readonly property var qDupSideItemsFull: mgr ? mgr.dupSideItemsFull : []
+    // ★ 「已重复」的折叠状态（用户要求「添加已重复的折叠功能」）。
+    //   和 expandedCat 一样放根上：委托里放会在 Repeater 重建时丢。
+    property bool dupExpanded: false
     // 当前大类下可展开的具体项（按分组）：
     //   [{group: "手枪", items: [{tag:"9mm 手枪", count:2}, …]}, …]
     readonly property var qCatSideItems: mgr ? mgr.catSideItems : []
@@ -1009,7 +1014,8 @@ Item {
                         // 只有「全部模组」显示总数 —— 工坊的分类行也不带数字
                         Text {
                             anchors.right: parent.right
-                            anchors.rightMargin: 10
+                            anchors.rightMargin:
+                                (modelData.key === 7 && parent.on) ? 34 : 10
                             anchors.verticalCenter: parent.verticalCenter
                             visible: modelData.key === 0 && modelData.count > 0
                             text: modelData.count
@@ -1017,9 +1023,56 @@ Item {
                             font.family: Theme.monoFont
                             font.pixelSize: 9
                         }
+
+                        // ---- 「已重复」的折叠箭头（用户要求添加）
+                        //
+                        // ★ 只在「已重复」**被选中**时出现（和三大类一致：
+                        //   「只有点击该分类才有折叠图标」）。
+                        Rectangle {
+                            id: dupExpandBtn
+                            objectName: "modDupExpandBtn"
+                            anchors.right: parent.right
+                            anchors.rightMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 20
+                            height: 20
+                            radius: 4
+                            readonly property bool shown:
+                                modelData.key === 7 && parent.on
+                            opacity: shown ? 1 : 0
+                            color: dupExpMa.containsMouse
+                                   ? Theme.scrim(0.12) : "transparent"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: page.dupExpanded ? "\uE70D" : "\uE76C"
+                                font.family: Theme.iconFont
+                                font.pixelSize: 12
+                                color: (dupExpMa.containsMouse || page.dupExpanded)
+                                       ? Theme.accent : Theme.textMute
+                            }
+                            MouseArea {
+                                id: dupExpMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: dupExpandBtn.shown
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    page.dupExpanded = !page.dupExpanded;
+                                    // 展开时回到「全部重复」总览 —— 否则会看到
+                                    // 上次筛的那个 tag，用户以为「展开后怎么只有几条」
+                                    if (page.dupExpanded)
+                                        page.mgr.setStatusFilter(7);
+                                }
+                            }
+                        }
+
                         MouseArea {
                             id: sma
                             anchors.fill: parent
+                            // 箭头显示时右端让出 24px，否则整行点不动
+                            anchors.rightMargin:
+                                (modelData.key === 7 && parent.on) ? 24 : 0
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
@@ -1032,23 +1085,30 @@ Item {
                     }
                 }
 
-                // ---- 「已重复」的子项（用户要求：侧栏里直接列出「重复Tank」这些）
+                // ---- 「已重复」的子项（可折叠）
                 //
-                // ★ 只在选了「已重复」时展开。平时收起 —— 16 个子项一直挂着
-                //   会把侧栏撑得很长，而它们只在查重复时才有用。
+                // ★ 用户两条要求：
+                //   1.「已重复点了个二级内容导致无法看全部重复内容」
+                //      → 最上面加一个明确的「全部重复」条目，点它一定回总览
+                //   2.「添加已重复的折叠功能」
+                //      → 和三大类一样，靠侧栏「已重复」行的箭头控制
+                //
+                // ★ 折叠状态用根属性 `dupExpanded`（和 expandedCat 同理：
+                //   放委托里会在 Repeater 重建时丢）。
                 //
                 // ★ 左键 = 快速筛选（只看抢 Tank 的那几个 MOD）
                 //   右键 = 选中这一组的所有 MOD（直接去批量禁用/删除）
-                //   —— 用户原话：「右键在已重复选择模组，可以快速筛选重复内容MOD」
-                //
-                // ★ 最多显示 8 项、超出内部滚动：子项多达 16 个，
-                //   全铺开会把下面的「分类」整块挤出可视区（实测截图里
-                //   「全部分类」被顶到底部压着）。限高后用滚轮看剩下的。
                 Item {
+                    objectName: "modDupSideList"
                     width: sideCol.width
-                    visible: page.qStatusFilter === 7 && page.qDupSideItems.length > 0
-                    readonly property int maxRows: 8
-                    height: visible ? Math.min(page.qDupSideItems.length, maxRows) * 24 : 0
+                    visible: page.qStatusFilter === 7 && page.dupExpanded
+                             && page.qDupSideItemsFull.length > 0
+                    // 最多 9 行（含「全部重复」），超出内部滚动 ——
+                    // 16 个重复项全铺开会把下面的「分类」挤出可视区。
+                    readonly property int maxRows: 9
+                    height: visible
+                            ? Math.min(page.qDupSideItemsFull.length, maxRows) * 24
+                            : 0
 
                     Flickable {
                         id: dupSideFlick
@@ -1064,15 +1124,22 @@ Item {
                             spacing: 0
 
                             Repeater {
-                                model: page.qStatusFilter === 7 ? page.qDupSideItems : []
+                                model: (page.qStatusFilter === 7 && page.dupExpanded)
+                                       ? page.qDupSideItemsFull : []
                                 delegate: Rectangle {
                                     required property var modelData
                                     width: dupSideCol.width
                                     height: 24
                                     radius: Theme.radiusXS
+                                    // tag 为空 = 「全部重复」那一行
+                                    readonly property bool isAll:
+                                        String(modelData.tag || "") === ""
                                     readonly property bool on:
-                                        String(page.mgr ? page.mgr.dupTag : "") ===
-                                        String(modelData.tag)
+                                        page.mgr && (isAll
+                                            ? (page.qStatusFilter === 7
+                                               && String(page.mgr.dupTag || "") === "")
+                                            : String(page.mgr.dupTag || "")
+                                              === String(modelData.tag))
                                     color: on
                                            ? Qt.rgba(Theme.accent.r, Theme.accent.g,
                                                      Theme.accent.b, 0.12)
@@ -1091,9 +1158,13 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: modelData.label
                                         elide: Text.ElideRight
-                                        color: parent.on ? Theme.accent : Theme.textDim
+                                        color: parent.on ? Theme.accent
+                                                         : (parent.isAll ? Theme.text
+                                                                         : Theme.textDim)
                                         font.family: Theme.uiFont
                                         font.pixelSize: 11
+                                        font.weight: parent.isAll ? Font.DemiBold
+                                                                  : Font.Normal
                                     }
                                     // ★ 只有「已重复」的子项显示个数（用户明确要求）
                                     Text {
@@ -1113,17 +1184,26 @@ Item {
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: function (m) {
+                                            var tag = String(modelData.tag || "");
+                                            if (tag === "") {
+                                                // 「全部重复」：回到总览。
+                                                // ★ 用 setStatusFilter(7) 而不是
+                                                //   setDupFilter("") —— 后者是
+                                                //   toggle 语义（再点一次会又切回
+                                                //   上一个 tag），容易越点越乱。
+                                                page.expandedCat = "";
+                                                page.mgr.setStatusFilter(7);
+                                                return;
+                                            }
                                             if (m.button === Qt.RightButton) {
                                                 // 右键：选中这一组的全部 MOD
-                                                page.mgr.selectDuplicateGroup(
-                                                    String(modelData.tag));
+                                                page.mgr.selectDuplicateGroup(tag);
                                             } else {
                                                 // 左键：只看这几条
                                                 // （顺手收起分类展开项，免得两栏
                                                 //  同时展开把侧栏撑乱）
                                                 page.expandedCat = "";
-                                                page.mgr.setDupFilter(
-                                                    String(modelData.tag));
+                                                page.mgr.setDupFilter(tag);
                                             }
                                         }
                                     }
@@ -1132,7 +1212,7 @@ Item {
                         }
                     }
 
-                    // 滚轮：子项超过 8 个时能滚
+                    // 滚轮：子项超过 9 个时能滚
                     WheelHandler {
                         target: null
                         onWheel: function (ev) {
@@ -1144,7 +1224,6 @@ Item {
                         }
                     }
                 }
-
                 Item { width: 1; height: 10 }
                 Rectangle { width: parent.width; height: 1; color: Theme.border }
                 Item { width: 1; height: 6 }
