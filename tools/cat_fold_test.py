@@ -156,6 +156,19 @@ def main() -> int:
     check("★ 点分类会收起展开项（防重叠）",
           "page.expandedCat = \"\";" in qml and "function selectCategory" in qml)
 
+    # ★★ 没有具体项的分类不许显示箭头、也不许弹内容
+    #
+    # 用户报的：「没显示折叠图标点击还是会弹出二级内容」。
+    # 根因：`hasSub` 写的是「on && qCatSideItems.length > 0」——
+    # 看的是**当前选中分类**有没有子项，而不是「这一行自己」。
+    # 于是选中地图时所有箭头消失，而 expandedCat 还停在 weapon 上，状态错乱。
+    check("★ hasSub 按分类 key 判断（不是看当前选中）",
+          '["survivor", "weapon", "item"]' in qml
+          and ".indexOf(String(modelData.key)) >= 0" in qml,
+          "hasSub 还是看 qCatSideItems.length")
+    check("★ 展开区要求「既是展开的、又是选中的」",
+          "catWrap.expanded && catWrap.on" in qml)
+
     # ---- 7. 告警
     bad = [w for w in warns if "ModPanel" in w and "null" not in w]
     check("ModPanel 没有实质告警", not bad,

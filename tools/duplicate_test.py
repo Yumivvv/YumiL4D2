@@ -377,6 +377,22 @@ def main() -> int:
     check("筛出 2 个换 M16 的", mgr4.allModel.rowCount() == 2,
           mgr4.allModel.rowCount())
 
+    # ★★ 换大类必须清掉具体项筛选，否则「一个 MOD 都不显示」
+    #
+    # 用户报的：「选择了分类二级里面的内容，导致点其他分类一个 MOD 不显示，
+    # 应该是还在显示二级内容」。
+    # 根因：`_cat_tag` 留着，筛选条件变成
+    #   category == survivor AND "M16 突击步枪" in catTags → 交集为空。
+    mgr4.setCategory("survivor")
+    check("★ 换大类后 dupTag 清空", mgr4.dupTag == "", mgr4.dupTag)
+    check("★ 换大类后列表不是空的（2 个人物）",
+          mgr4.allModel.rowCount() == 2, mgr4.allModel.rowCount())
+
+    mgr4.setCategory("map")
+    check("★ 切到地图也不空", mgr4.allModel.rowCount() == 1,
+          mgr4.allModel.rowCount())
+    check("地图没有具体项", mgr4.catSideItems == [], mgr4.catSideItems)
+
     # ---------------------------------------------------- 12. 源码断言
     print("=== 12. 界面接线 ===")
     qml = open(os.path.join(ROOT, "qml", "components", "ModPanel.qml"),

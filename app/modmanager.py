@@ -1764,11 +1764,25 @@ class ModManager(QObject):
 
         ★ 点到一个**空的自建分类**时要给一句明确状态：列表会是 0 条，
           如果不说话，用户会以为「点了没反应」或者「MOD 全丢了」。
+
+        ★★ 换大类必须清掉「具体项」筛选（`_cat_tag`），否则会「一个 MOD 都不显示」。
+          用户报的：「选择了分类二级里面的内容，导致点其他分类一个 MOD 不显示，
+          应该是还在显示二级内容」。
+
+          根因：点了「所有武器 → M16 突击步枪」之后 `_cat_tag = "M16 突击步枪"`，
+          再点「所有人物」时筛选条件变成
+              category == survivor  AND  "M16 突击步枪" in catTags
+          而人物 MOD 不可能替换 M16 —— 交集为空，列表一条都没有。
+          用户看到的就是「点了人物，全空」。
+
+          「具体项」只属于它所在的那个大类，跨大类必须失效。
         """
         value = (key or "").strip()
         if value == self._category:
             return
         self._category = value
+        # ★ 换大类 → 具体项筛选作废（见上面的 ★★）
+        self._cat_tag = ""
         self._apply_filter()
         self._remember_filters()
         if value:

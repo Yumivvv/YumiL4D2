@@ -1251,9 +1251,18 @@ Item {
                                 //     · 切分类/刷新重建委托时状态不丢
                                 readonly property bool expanded:
                                     page.expandedCat === String(modelData.key)
-                                // 有具体项的分类才显示箭头（地图/脚本等没有）
+                                // ★ 哪些分类有「具体项」？只有三大类。
+                                //
+                                //   以前写的是「on && qCatSideItems.length > 0」——
+                                //   那看的是**当前选中分类**有没有子项，
+                                //   而不是「这一行自己」有没有。于是：
+                                //     选中地图时 qCatSideItems 为空 → 所有行的
+                                //     箭头瞬间全消失；而 expandedCat 还停在
+                                //     之前的 weapon 上 → 状态错乱。
+                                //   现在按 key 直接判断，与「当前选中谁」无关。
                                 readonly property bool hasSub:
-                                    on && page.qCatSideItems.length > 0
+                                    ["survivor", "weapon", "item"]
+                                        .indexOf(String(modelData.key)) >= 0
                                 // ★ 高度 = 分类行 28 + 展开区高度。
                                 //
                                 //   ★★ 这里踩过两次坑，都写下来：
@@ -1269,7 +1278,9 @@ Item {
                                 //   现在**自己算**：分组数 × (标题 17 + 项数 × 22 + 间距)。
                                 //   数据完全由后端给（qCatSideItems），不需要问布局。
                                 readonly property int subHeight: {
-                                    if (!expanded || !hasSub)
+                                    // 和 Repeater 的 model 条件保持一致：
+                                    // 展开 **且** 这一行就是当前选中的分类
+                                    if (!expanded || !hasSub || !on)
                                         return 0;
                                     var gs = page.qCatSideItems || [];
                                     var h = 0;
@@ -1420,7 +1431,8 @@ Item {
                                     anchors.top: catRow.bottom
                                     anchors.topMargin: 2
                                     spacing: 1
-                                    visible: catWrap.expanded
+                                    visible: catWrap.expanded && catWrap.on
+                                               && catWrap.hasSub
                                     // ★ 高度用父项算好的 `subHeight`（-4 是抵消
                                     //   计算里加的余量）。**不要**绑 implicitHeight /
                                     //   childrenRect —— 前者会算出 1744 这种离谱值，
@@ -1429,7 +1441,16 @@ Item {
                                             ? Math.max(0, catWrap.subHeight - 4) : 0
 
                                     Repeater {
-                                        model: catWrap.expanded
+                                        // ★ 必须同时满足两个条件才出内容：
+                                        //   1. 这一行是展开的（expandedCat 指向它）
+                                        //   2. 它**就是当前选中的分类**
+                                        //
+                                        //   因为 `page.qCatSideItems` 只反映
+                                        //   「当前选中分类」的具体项。如果只判
+                                        //   expandedCat，用户「展开武器 → 再点地图」
+                                        //   时会拿地图的（空）数据去渲染武器的展开区，
+                                        //   视觉上就是「没箭头的分类也弹出了二级内容」。
+                                        model: (catWrap.expanded && catWrap.on)
                                                ? page.qCatSideItems : []
                                         delegate: Column {
                                             required property var modelData
