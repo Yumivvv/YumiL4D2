@@ -128,10 +128,10 @@ def main() -> int:
         print("=== 2. 手动指定分类 ===")
         r = mgr.setModCategory(slayer["path"], "weapon")
         check("setModCategory 成功", r.get("ok") is True, str(r))
-        check("返回的显示名是武器", r.get("label") == "所有武器", str(r.get("label")))
+        check("返回的显示名是武器", r.get("label") == "武器", str(r.get("label")))
         now = mgr._find_mod(slayer["path"])
         check("内存里的分类改了", now.get("category") == "weapon", now.get("category"))
-        check("显示名改了", now.get("categoryLabel") == "所有武器",
+        check("显示名改了", now.get("categoryLabel") == "武器",
               now.get("categoryLabel"))
         check("标记成手动", now.get("categoryManual") is True)
         check("自动判断的原值还留着（恢复时要用）",

@@ -276,9 +276,12 @@ def normalize_addons_dir(path: str) -> str:
 #   元组含义：(key, 显示名, 分组)
 CATEGORY_DEFS: list[tuple[str, str, str]] = [
     # ---- 主分类：人物 / 武器 / 物品（用户最常找的）----
-    ("survivor", "所有人物", "main"),
-    ("weapon", "所有武器", "main"),
-    ("item", "所有物品", "main"),
+    #
+    # ★ 名字里**不带「所有」**：用户要求「把所有人物、所有武器、所有物品
+    #   去掉所有两个字」。侧栏宽度只有 148px，短两个字也更不容易被省略号吃掉。
+    ("survivor", "人物", "main"),
+    ("weapon", "武器", "main"),
+    ("item", "物品", "main"),
     # ---- 「其他」分组：默认收起，展开后每一项仍可单独点 ----
     ("l4n", "L4N平台", "other"),
     ("hud", "HUD", "other"),

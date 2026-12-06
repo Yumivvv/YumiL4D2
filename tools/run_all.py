@@ -60,6 +60,7 @@ DEFAULT_SUITE = [
     "addonlist_test",
     "filter_ui_test",
     "mod_category_test",
+    "ui_detail_test",
     "cat_tag_test",
     "duplicate_test",
     "cat_fold_test",

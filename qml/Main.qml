@@ -2366,10 +2366,28 @@ Window {
 
                             Item { width: 1; height: 1 }
 
+                            // ★ 按钮要和左侧**文字列的第一行**对齐，而不是整行中心。
+                            //
+                            //   以前 Row 用 `anchors.verticalCenter` 把整行（含按钮）
+                            //   垂直居中，而左侧 Column 有两行文字（「未登录」12px
+                            //   + 「扫码登录后即可…」10px，共约 26px），
+                            //   按钮 30px 也对齐「整行中心」—— 两个不同高度的块
+                            //   共用一条中线，视觉上按钮就比文字低了一截，
+                            //   看着像悬空（用户报的「扫码登录按钮位置有点不对劲」）。
+                            //
+                            //   这里改成锚到 `biliWhoCol` 的顶部，
+                            //   和「未登录」那行齐平；按钮比文字行高 6px，
+                            //   用 -3 的偏移让它落在文字行的光学中心上。
                             ActionButton {
                                 objectName: "biliLoginBtn"
                                 width: 88
                                 height: 30
+                                // ★ 和左侧文字列（biliWhoCol）**同一个垂直中心**。
+                                //   Row 里不能用 anchors.top（会被 Row 覆盖），
+                                //   但可以锚到那个 Column 的 centerIn —— 这样
+                                //   按钮和两行文字的**块中心**对齐，
+                                //   而不是和整行（含左右 padding）的中线对齐。
+                                anchors.verticalCenter: biliWhoCol.verticalCenter
                                 visible: !core.biliLoggedIn
                                 label: "扫码登录"
                                 onClicked: {
@@ -2385,6 +2403,12 @@ Window {
                                 objectName: "biliSwitchBtn"
                                 width: 92
                                 height: 30
+                                // ★ 和左侧文字列（biliWhoCol）**同一个垂直中心**。
+                                //   Row 里不能用 anchors.top（会被 Row 覆盖），
+                                //   但可以锚到那个 Column 的 centerIn —— 这样
+                                //   按钮和两行文字的**块中心**对齐，
+                                //   而不是和整行（含左右 padding）的中线对齐。
+                                anchors.verticalCenter: biliWhoCol.verticalCenter
                                 accent: false
                                 visible: core.biliLoggedIn
                                 label: "切换账号"
@@ -2401,6 +2425,12 @@ Window {
                                 objectName: "biliLogoutBtn"
                                 width: 76
                                 height: 30
+                                // ★ 和左侧文字列（biliWhoCol）**同一个垂直中心**。
+                                //   Row 里不能用 anchors.top（会被 Row 覆盖），
+                                //   但可以锚到那个 Column 的 centerIn —— 这样
+                                //   按钮和两行文字的**块中心**对齐，
+                                //   而不是和整行（含左右 padding）的中线对齐。
+                                anchors.verticalCenter: biliWhoCol.verticalCenter
                                 accent: false
                                 visible: core.biliLoggedIn
                                 label: "退出"
